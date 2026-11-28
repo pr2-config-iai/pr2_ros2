@@ -1706,3 +1706,21 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   3. Once the arm may move: `wrench` stays near 0 in other poses, and a calibration in at least
      three clearly different orientations.
 - **Refs:** pr2_ethercat_drivers (pr2_ros2_control), pr2_ros2 (`pr2.launch.py`).
+
+## D51: The wrist F/T sensor's hardware name is l_wrist_ft_sensor
+
+- **Status:** accepted (2026-11-28). Amends D50.
+- **Context:** with D50's names, the robot's controller manager loaded and configured the
+  `l_wrist_ft` controller but refused to activate it: "No state/reference interface from
+  controller : 'l_wrist_ft/force.x' exist, since the following controller with name 'l_wrist_ft'
+  is not chainable." The controller manager takes interfaces named `<controller>/...` for those a
+  chainable controller of that name exports. The sensor in `pr2_ros2_control.xacro` and the
+  controller both had the name `l_wrist_ft`. The unit tests bypass the controller manager and did
+  not catch it.
+- **Decision:** the `<sensor>` is `l_wrist_ft_sensor` (interfaces `l_wrist_ft_sensor/force.x` ..),
+  the default and configured `sensor_name` of FtCleaner. The controller, its topics and services
+  keep D50's names. FtCleaner fails to configure, with an error, if `sensor_name` equals its own
+  name (test `SensorNameMustDifferFromTheControllerName`).
+- **To test on the robot:** D50's checklist; the hardware log now shows "Sensor
+  'l_wrist_ft_sensor': force/torque sensor l_gripper_motor".
+- **Refs:** pr2_ethercat_drivers (pr2_ros2_control).
