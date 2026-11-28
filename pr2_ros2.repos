@@ -50,6 +50,10 @@ repositories:
     type: git
     url: https://github.com/pr2-config-iai/pr2_robot.git
     version: ros-jazzy-main
+  robot_wrist_ft_tools:
+    type: git
+    url: https://github.com/code-iai/robot_wrist_ft_tools.git
+    version: ros-jazzy-main
   rqt_pr2_dashboard:
     type: git
     url: https://github.com/pr2-config-iai/rqt_pr2_dashboard.git

@@ -32,6 +32,9 @@
   kinect the head Kinect (D37), with batteries the battery servers (D38), and with
   computer_monitor c2's computer monitors.
 - computer_monitor.launch.py: c1's NTP, CPU and disk monitors (pr2_computer_monitor, D44).
+- The left wrist F/T sensor (D48): pr2_control.launch.py gives the hardware node ROS 1's ft.launch
+  parameters (/ft/l_gripper_motor); wrist_ft_sensor_cleaner's ft_cleaner_pr2.launch.py, as ROS 1's
+  robot.launch, publishes /ft/l_gripper_motor_clean, _zeroed and their averages and derivatives.
 
 Once every spawner has finished, a "PR2 is ready" line says so, or names the controllers that
 did not start.
@@ -147,6 +150,8 @@ def generate_launch_description():
                               description='Start the battery servers on c2 (pr2b)'),
         DeclareLaunchArgument('computer_monitor', default_value='true',
                               description='Start the NTP, CPU and disk monitors on c1 and c2 (pr2b)'),
+        DeclareLaunchArgument('ft_cleaner', default_value='true',
+                              description='Start the wrist F/T sensor cleaner (ft_cleaner, gravity_publisher)'),
         IncludeLaunchDescription(launch_file('pr2_ros2_bringup', 'power_board.launch.py')),
         # The battery history of the advanced estimator: ROS 1's /var/ros/power_monitor/power.log on
         # the host (c1's container sees the host's /var/ros under /run/host).
@@ -164,6 +169,8 @@ def generate_launch_description():
                 'commanded_joints': LaunchConfiguration('commanded_joints'),
                 'max_effort_fraction': LaunchConfiguration('max_effort_fraction'),
             }.items()),
+        IncludeLaunchDescription(launch_file('wrist_ft_sensor_cleaner', 'ft_cleaner_pr2.launch.py'),
+                                 condition=IfCondition(LaunchConfiguration('ft_cleaner'))),
         Node(package='pr2_ros2_bringup', executable='calibrate_pr2.py', name='calibrate_pr2', output='screen',
              condition=IfCondition(calibrate)),
         wait_for_calibrated,

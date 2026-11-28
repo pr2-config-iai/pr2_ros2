@@ -1530,3 +1530,76 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   4. `calibrate_pr2.py --recalibrate` while the controllers run: they stop, the joints recalibrate,
      and the controllers start again.
   5. The wrist roll flag measurement above, then the fix.
+
+## D48: The wrist F/T sensor: ROS 1's ft.launch as a parameter file, wrist_ft_sensor_cleaner ported
+
+- **Status:** accepted (2026-11-28)
+- **Context:** ROS 1's `robot.launch` included `/etc/ros/noetic/ft.launch` (written by
+  `pr2-ft-config`) and `wrist_ft_sensor_cleaner`'s `ft_cleaner_pr2.launch`.
+  - `ft.launch` put the left gripper motor's sensor parameters into the realtime loop's
+    namespace: `enable_ft_sensor` true, `enable_pressure_sensor` false, `ft12396_params.yaml`
+    (the sensor's 6x6 `calibration_coeff`) and `wg035_revF_params.yaml` (amplifier `offsets`
+    0, `gains` 50.34, `frame_id`). The right gripper keeps the defaults (pressure sensor, no F/T).
+  - The WG06 code then publishes `/ft/l_gripper_motor` (WrenchStamped, `l_force_torque_link`)
+    and `/raw_ft/l_gripper_motor`. `ethercat_hardware`'s ROS 2 port already has this code; only
+    the parameters were missing (D4).
+  - `wrist_ft_sensor_cleaner` (code-iai/robot_wrist_ft_tools `d86d647`, the version in
+    `pr2_fixes`) runs `tf_gravity_publisher.py` (gravity `[0, 0, 9.8]` in `base_link` rotated into
+    `l_force_torque_link`, on `/acceleration` at the rate of `/joint_states`) and `ft_cleaner.py`
+    (subtracts the offset and the gripper's weight estimated in `params.yaml`). It publishes
+    `/ft/l_gripper_motor_clean` and `_zeroed`, each also as `_avg` (10 samples), `_derivative`
+    and `_derivative_avg`, `/ft_cleaner/status`, and offers the services
+    `/ft_cleaner/recalibration_start`, `recalibration_stop` and `update_offset`.
+- **Decision:**
+  - The hardware parameters: `pr2_ros2_control/config/ft.yaml`, generated from the robot's
+    `ft.launch` by `pr2_ros2_control/tools/convert_ft_config.py --root /run/host` (rerun it when
+    `pr2-ft-config` changes the sensor). It sets `l_gripper_motor.enable_ft_sensor`,
+    `.enable_pressure_sensor` and `.ft_params.{calibration_coeff,offsets,gains}` of the
+    `pr2_ethercat` node, `calibration_coeff` row-major as 36 doubles (D4). `frame_id` is left
+    out, because the driver never read it (in ROS 1 neither). `pr2_control.launch.py` passes the
+    file to `pr2_control_node` next to `controllers.yaml`; ros2_control's hardware node takes the
+    process's parameter files.
+  - `wrist_ft_sensor_cleaner` ported to rclpy on a `ros-jazzy-main` branch of
+    `code-iai/robot_wrist_ft_tools`, added to `pr2_ros2.repos`. No fork in pr2-config-iai:
+    code-iai is IAI's own, as for `iai_pr2` (D2). Topics, services, parameters and the
+    estimation are unchanged. `pr2.launch.py` includes its `ft_cleaner_pr2.launch.py`
+    (`ft_cleaner:=false` leaves it out). The port changes only what rclpy needs:
+    - a callback that raised in ROS 1 returns instead: rospy logged the exception and went on, an
+      rclpy node would end. These are the TF lookup failing (as at startup) and a joint state
+      before the first F/T message while recalibrating;
+    - the TF listener spins in its own thread, so the 1 s lookup in the callback can wait, as
+      rospy's thread per subscriber did;
+    - `gravity_vector` is a parameter of three doubles (ROS 1 `eval()`ed a string);
+    - `np.mat` is replaced by arrays (numpy 2 in the CRAM venv has no `np.mat`);
+    - `acceleration_topic` is passed on. ROS 1 read it and ignored it, which left the default
+      `/acceleration`, the same topic the PR2 launch file set.
+  - Not ported: `kdl_gravity_publisher.py` (PyKDL, unused on the PR2: `use_kdl` false) and the
+    ur5 and boxy launch files (other robots).
+- **Found while porting, kept as in ROS 1:** since `4404dd6` (the Python 3 refactor that the robot
+  runs), `_zeroed` also subtracts m·c, the mass times the centre of mass, from the force, because
+  `create_wrench()` subtracts its offset argument. With the robot's `params.yaml` this is about
+  0.09 N in z (and 2 to 3 mN in x and y). The version before `4404dd6` did not do this. A unit test
+  records the behaviour (`test_parameter_estimator.py`).
+- **Verified offline:**
+  - `config/ft.yaml` through `getParam` and `FTParamsInternal::getRosParams` in a node named
+    as the hardware node (`test_ft_config`), with the values of `ft12396_params.yaml`.
+  - The estimator recovers a known offset, mass and centre of mass.
+  - Both nodes with a 1 kHz fake sensor and 100 Hz joint states: 1 kHz on `_zeroed` and the
+    averages and derivatives, at about 80 % of one core for `ft_cleaner`. `/acceleration` came
+    out as expected for a sensor upside down. `update_offset`, `recalibration_start` and
+    `recalibration_stop` work.
+- **Consequences:**
+  - `ft_cleaner` saves a recalibration to `path_to_saved_params`. By default that is the
+    installed copy of the package's `config/params.yaml` (ROS 1: the file in the source
+    package). The next build of the package overwrites a recalibration saved there, so the
+    result has to be copied into the source, or the launch file has to be given another path.
+  - Needs scikit-learn and scipy; both are in the CRAM venv that the container shells activate.
+    Without the venv: `python3-sklearn`.
+  - Not yet run on the robot. To test:
+    1. The hardware log shows the F/T parameters (`ft_params_.print()`) and no "not available"
+       warning for `l_gripper_motor`. `/ft/l_gripper_motor` runs at 1 kHz, and its values at rest
+       are close to ROS 1's for the same pose.
+    2. `/acceleration` points up in `l_force_torque_link` as the arm is turned. `_zeroed` stays
+       near 0 when the gripper is moved slowly in free space.
+    3. The l_gripper_motor diagnostics show no F/T errors.
+- **Refs:** robot_wrist_ft_tools `ros-jazzy-main`, pr2_ethercat_drivers (pr2_ros2_control).
