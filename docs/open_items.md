@@ -1,6 +1,6 @@
 # Open items of the ROS 2 port
 
-Collected from [`decisions.md`](decisions.md) (D1 to D52, D60) and the comparison with what ROS 1's
+Collected from [`decisions.md`](decisions.md) (D1 to D52, D55 to D60) and the comparison with what ROS 1's
 `robot.launch`, `pr2.launch` and `pr2-c2.launch` (pr2_fixes) start. Strike an item when it is
 done and note where (a D entry or a commit). Open development work that ROS 1 never had (velocity
 feedforward, tuning) is not listed here; it is in D28, D30 and D31.
@@ -52,6 +52,33 @@ Ported and tested offline or only partly on the robot.
    No calibration at startup or during the joint calibration. Mass and centre of mass only change
    with the gripper hardware. The offset drifts, most of all while the sensor warms up after power
    on, so tare right before a task that uses the sensor, as in ROS 1.
+9. **Changed hardware component (D57).** Started on the robot on 2026-11-28 with the cameras off and
+   the motors halted:
+   - all controllers were active, and the new outputs available and unclaimed;
+   - the log had no errors and the same warnings as the run before;
+   - the EtherCAT round trip was about as before (670 to 694 us on average).
+
+   Still to do:
+   - Release the motors with it and check that the controllers restart (D26) and the robot moves
+     as before.
+   - **Loop overruns:** 120 to 145 a minute with all controllers, D34 had about 12. Cause unknown.
+     The numbers, and why D57's change is unlikely to be the cause, are in D57. To settle it, run
+     the build before D57 for a few minutes under the same conditions.
+10. **Forearm and stereo cameras, triggers, projector (D56 to D58).** With `forearm_cameras:=true`
+    the trigger controllers are active on the robot, and the right one switches its output (D57).
+    **No WGE100 camera was found** (D56), so there are no images yet:
+    - On the robot, check that the cameras have power and which switch and port they are cabled to.
+      c2's `eth1` is on the same network as its `eth0`. Then run `discover <interface>`
+      (wge100_camera) on the computer that is connected to them. If that is not c2's `eth1`, change
+      `camera_interface`, and if it is c1, also where the launch files run.
+    - `forearm_cameras:=true`: images from both cameras.
+    - c2's container needs `ros-jazzy-stereo-image-proc` for the stereo cameras.
+    - `stereo_cameras:=true`, **with nobody looking into the projector**: images, disparity and
+      points, stamps from the trigger, and the projector. It must go off when its controller stops
+      and work again after a motor release (D26).
+11. ~~**Prosilica from `pr2.launch.py` (D55).**~~ Done on 2026-11-28 (D55).
+12. **Kinect 2 (D59).** Only compiled and started without a sensor. Needs a sensor and its
+    calibration.
 13. **EEPROM backup with `motorconf_read` (D60).** Built and tested offline only, no EEPROM has been
     read with it yet. With the ROS 1 and ROS 2 drivers stopped and the e-stop pressed:
     - `ros2 run --prefix pr2-rt ethercat_hardware motorconf_read --dump <new directory>` must exit
@@ -114,6 +141,8 @@ What ROS 1 ran on the robot that ROS 2 does not have yet. ROS 1's trajectory con
 9. **Cameras:**
    - the Orbbec (`2bc5:0402`) on c2 and the Astra in the robot description (ROS 1's `add-astra`
      branch, D37);
-   - optional, because they were off in ROS 1: prosilica, the forearm and stereo cameras, kinect2.
+   - ~~optional, because they were off in ROS 1: prosilica, the forearm and stereo cameras,
+     kinect2~~: ported (D55 to D59), off by default; kinect2 is only started by hand. The tests
+     still to do on the robot are items 9 to 12 above.
 10. **Optional, because they were off in ROS 1:** `wifi_ddwrt`, `network_detector`,
     `wifi_monitor.py`, `nvidia_temp.py` (D44).

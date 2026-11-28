@@ -39,6 +39,11 @@
   calibration. Its mass, centre of mass and start offset are in pr2_ros2_control's
   config/l_wrist_ft_params.yaml of the source checkout, which a calibration rewrites: commit it
   afterwards. Without the checkout, the installed copy.
+- Cameras that were off in ROS 1 and are off here: prosilica:=true (prosilica.launch.py, on c1,
+  D55), forearm_cameras:=true and stereo_cameras:=true (on c2 with c2.launch.py, D56, D58). For the
+  latter two, their trigger controllers start here and, for the stereo cameras, the projector
+  controllers (D57) and the camera synchronizer (D58); they need commanding_enabled. The projector then
+  flashes as soon as a camera uses it (camera_synchronizer_node's projector_mode, as in ROS 1).
 
 Once every spawner has finished, a "PR2 is ready" line says so, or names the controllers that
 did not start.
@@ -66,6 +71,7 @@ from launch.event_handlers import OnProcessExit
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackagePrefix, FindPackageShare
 
 BASE_JOINTS = [f'{c}_caster_{j}_joint' for c in ['bl', 'br', 'fl', 'fr'] for j in ['l_wheel', 'r_wheel', 'rotation']]
@@ -78,6 +84,14 @@ COMMANDED_JOINTS = BASE_JOINTS + ARM_JOINTS + ['torso_lift_joint', 'head_pan_joi
 CONTROLLERS = ['r_arm_velocity_controller', 'l_arm_velocity_controller', 'torso_velocity_controller',
                'head_velocity_controller', 'base_controller', 'base_odometry',
                'r_gripper_controller', 'l_gripper_controller', 'l_wrist_ft']
+
+
+# The trigger controllers (D57), in pr2_ros2_control's config/camera_trigger_controllers.yaml
+FOREARM_TRIGGERS = ['r_forearm_cam_trigger', 'l_forearm_cam_trigger']
+STEREO_TRIGGERS = ['projector_trigger', 'projector_controller', 'head_camera_trigger',
+                   'prosilica_inhibit_projector_controller']
+C2_ARGUMENTS = ['hokuyos', 'tilt_laser', 'localization', 'kinect', 'batteries', 'computer_monitor',
+                'forearm_cameras', 'stereo_cameras']
 
 
 def l_wrist_ft_param_file():
@@ -120,6 +134,19 @@ def ready_message(spawners):
 
 def generate_launch_description():
     controllers_yaml = PathJoinSubstitution([FindPackageShare('pr2_ros2_control'), 'config', 'controllers.yaml'])
+    triggers_yaml = PathJoinSubstitution([FindPackageShare('pr2_ros2_control'), 'config',
+                                          'camera_trigger_controllers.yaml'])
+    # As in ROS 1, not after the calibration and not part of "PR2 is ready".
+    trigger_spawners = [
+        Node(
+            package='controller_manager',
+            executable='spawner',
+            name=f'spawner_{argument}',
+            arguments=[*names, '--controller-manager', '/controller_manager', '--param-file', triggers_yaml],
+            condition=IfCondition(LaunchConfiguration(argument)),
+            output='screen')
+        for argument, names in [('forearm_cameras', FOREARM_TRIGGERS), ('stereo_cameras', STEREO_TRIGGERS)]
+    ]
     start_controllers = IfCondition(LaunchConfiguration('start_controllers'))
     calibrate = LaunchConfiguration('calibrate')
     spawners = [
@@ -174,6 +201,13 @@ def generate_launch_description():
                               description='Start the battery servers on c2 (pr2b)'),
         DeclareLaunchArgument('computer_monitor', default_value='true',
                               description='Start the NTP, CPU and disk monitors on c1 and c2 (pr2b)'),
+        DeclareLaunchArgument('prosilica', default_value='false',
+                              description='Start the Prosilica camera (off with ROS 1)'),
+        DeclareLaunchArgument('forearm_cameras', default_value='false',
+                              description='Start the forearm cameras on c2 (pr2b) and their triggers (off with ROS 1)'),
+        DeclareLaunchArgument('stereo_cameras', default_value='false',
+                              description='Start the stereo cameras on c2 (pr2b), their triggers, the projector '
+                                          'and the synchronizer (off with ROS 1)'),
         IncludeLaunchDescription(launch_file('pr2_ros2_bringup', 'power_board.launch.py')),
         # The battery history of the advanced estimator: ROS 1's /var/ros/power_monitor/power.log on
         # the host (c1's container sees the host's /var/ros under /run/host).
@@ -225,20 +259,24 @@ def generate_launch_description():
             package='robot_localization', executable='ekf_node', name='ekf_node', output='screen',
             parameters=[PathJoinSubstitution([FindPackageShare('pr2_ros2_bringup'), 'config', 'ekf.yaml'])],
             condition=IfCondition(LaunchConfiguration('localization'))),
+        IncludeLaunchDescription(launch_file('pr2_ros2_bringup', 'prosilica.launch.py'),
+                                 condition=IfCondition(LaunchConfiguration('prosilica'))),
+        *trigger_spawners,
+        Node(package='pr2_camera_synchronizer', executable='pr2_camera_synchronizer',
+             name='camera_synchronizer_node', output='screen',
+             parameters=[{'forearm': ParameterValue(LaunchConfiguration('forearm_cameras'), value_type=bool)}],
+             condition=IfCondition(LaunchConfiguration('stereo_cameras'))),
         ExecuteProcess(
             name='pr2b',
             cmd=[PathJoinSubstitution([FindPackagePrefix('pr2_ros2_bringup'), 'lib', 'pr2_ros2_bringup', 'pr2b_run.py']),
                  '--', 'ros2', 'launch', 'pr2_ros2_bringup', 'c2.launch.py',
-                 ['hokuyos:=', LaunchConfiguration('hokuyos')],
-                 ['tilt_laser:=', LaunchConfiguration('tilt_laser')],
-                 ['localization:=', LaunchConfiguration('localization')],
-                 ['kinect:=', LaunchConfiguration('kinect')],
-                 ['batteries:=', LaunchConfiguration('batteries')],
-                 ['computer_monitor:=', LaunchConfiguration('computer_monitor')]],
+                 *[[name + ':=', LaunchConfiguration(name)] for name in C2_ARGUMENTS]],
             condition=IfCondition(PythonExpression(["'", LaunchConfiguration('hokuyos'), "'.lower() == 'true' or '",
                                                     LaunchConfiguration('localization'), "'.lower() == 'true' or '",
                                                     LaunchConfiguration('kinect'), "'.lower() == 'true' or '",
                                                     LaunchConfiguration('batteries'), "'.lower() == 'true' or '",
-                                                    LaunchConfiguration('computer_monitor'), "'.lower() == 'true'"])),
+                                                    LaunchConfiguration('computer_monitor'), "'.lower() == 'true' or '",
+                                                    LaunchConfiguration('forearm_cameras'), "'.lower() == 'true' or '",
+                                                    LaunchConfiguration('stereo_cameras'), "'.lower() == 'true'"])),
             output='screen'),
     ])

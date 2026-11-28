@@ -1745,6 +1745,161 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   tared offset.
 - **Refs:** pr2_ethercat_drivers (pr2_ros2_control), pr2_ros2 (`pr2.launch.py`).
 
+## D55: The Prosilica camera ported, off by default
+
+- **Status:** accepted (2026-11-28).
+- **Context:** ROS 1's `pr2.launch` could start the Prosilica (GC2450C at 10.68.0.20) on c1, off at
+  IAI. It is connected. The PvAPI SDK is closed source.
+- **Decision:** `prosilica_gige_sdk` (release tag 1.26.3-2) and `prosilica_camera` (upstream
+  noetic-devel) are ported. The nodelet is a component with the executable `prosilica_node`;
+  dynamic_reconfigure became node parameters. polled_camera does not exist in Jazzy, so
+  `GetPolledImage.srv` is copied and the node serves `request_image` itself. `prosilica.launch.py`
+  has ROS 1's settings; `pr2.launch.py prosilica:=true` starts it.
+- **The stream's host address:** at first the camera opened but sent no images. The SDK had set its
+  `HostIPAddress` to 172.17.0.1 (c1's `docker0`) instead of 10.68.0.1. It depended on the time
+  between `PvInitialize` and opening the camera: the node failed 2 of 2 times without a delay, and
+  worked 2 of 2 times each with 1 s and 3 s. The race in the SDK is inferred from that. The node
+  now waits 2 s, and after each open compares the interface of `HostIPAddress` with the kernel's
+  route to the camera. On a mismatch it closes the camera and tries again, with a warning that
+  names both interfaces (an alias label such as `eth0:0` counts as `eth0`).
+- **Differences from ROS 1:** the node and `request_image` are in `/prosilica` (root namespace in
+  ROS 1). Invalid settings are rejected and the previous ones restored. Services and parameter
+  changes check that a camera is open. Strings from the SDK no longer carry the rest of their
+  buffer (NULs). A respawned node starts with its launch values.
+- **Verified on the camera:** five fresh starts streamed 2448x2050 at about 2 Hz, software trigger
+  mode at 1 Hz; `prosilica.launch.py` at 2 Hz, with matching image and camera_info stamps. With a
+  faked wrong address the node rejected the first open and streamed after the next one. A real
+  mismatch has not been seen since the delay. `pr2.launch.py prosilica:=true` streamed at
+  2.03 Hz on the robot (2026-11-28, motors halted). The camera has no stored calibration, so the
+  warnings about its intrinsics are expected. Not called: `set_camera_info` (writes to the
+  camera).
+- **Refs:** prosilica_gige_sdk, prosilica_driver, pr2_ros2 (`prosilica.launch.py`).
+
+## D56: The WGE100 camera driver ported
+
+- **Status:** accepted (2026-11-28).
+- **Context:** the forearm and stereo cameras are WGE100s on 10.69.0.x. ROS 1's URLs said
+  `lan1`. c2's `eth1` now has its address (10.69.0.12), but see below.
+- **Decision:** `wge100_camera` (upstream noetic-devel) is ported; the firmware package keeps
+  `AMENT_IGNORE`, and the metapackage `wge100_driver` no longer depends on it. The parameters `camera` and `camera_alternate` replace the namespace remaps.
+  `wge100_multi_configurator` is rewritten for rclpy: it sets the common parameters on the nodes in
+  `camera_nodes`, and again after one restarts, which it sees from a new `/parameter_events`
+  publisher (services do not show a fast respawn).
+- **Differences from ROS 1:** out-of-range parameters are rejected instead of clamped.
+  `set_camera_info` refuses bad data before writing to flash. `triggerCallback` really locks. The
+  self tests and `setTestMode` are dropped, and so are the cycle tests.
+- **Verified offline:** with the driver's simulator, 320x240 at 30.2 Hz with matching stamps, and
+  `test_with_sim.launch.py`.
+- **On the robot (2026-11-28): no WGE100 was found.** `discover eth1` on c2 found none in three
+  runs, and the forearm nodes reported that no camera matched their URL. The same tool in the same
+  container found the simulator on `lo`. c2's `eth1` is on the same network as its `eth0`: both see
+  the same IPv6 router and prefix, and about the same multicast traffic. c1 has no 10.69.0.x
+  address any more. The udev rules that named `lan1` are for other network cards. It is open
+  whether the cameras are without power, not connected, or cabled elsewhere. **No image came from a
+  real WGE100.**
+- **Refs:** wge100_driver.
+
+## D57: The camera triggers and the projector
+
+- **Status:** accepted (2026-11-28).
+- **Context:** in ROS 1, `ethercat_trigger_controllers` switched the digital outputs of motor boards
+  and the projector board through `pr2_hardware_interface`.
+- **Decision:** the three controllers are ported to ros2_control. `pr2_ros2_control` has `<gpio>`
+  command interfaces for the five digital outputs and the projector; the xacro lists them.
+  - The hardware writes an output only while a controller claims it and commanding is enabled. It
+    refuses the claim if commanding is off or the board is not on the chain. A missing board is
+    only a warning at configure.
+  - A released digital output keeps its value, as in ROS 1. A released projector is switched off,
+    unless another controller claims it in the same switch.
+  - `config/camera_trigger_controllers.yaml` has ROS 1's values. The controllers' absolute trigger
+    times carry over: `update()` gets ROS time, measured to match the wall clock to the
+    millisecond.
+  - The `<gpio>` names end in `_output` where the controller would have the same name (see D51).
+- **Differences from ROS 1 (MultiTriggerController):** the parameters `times`, `values` and `topics`
+  are arrays, and relative topics are `~/topic`. The period check tests the period. Empty
+  waveforms and values above 255 (truncated in ROS 1) are rejected. Starting the next period no
+  longer uses the old one's time, which could add an edge. A bad initial waveform fails the
+  configuration. The waveform survives a controller restart.
+- **Motor releases:** the restart of the active controllers (D26) includes the trigger and projector
+  controllers when they run.
+- **Verified offline:** unit tests of the controllers and of the output functions, and all six
+  controllers with their real parameter file on a controller manager with mock hardware: active,
+  the synchronizer's waveforms arrived, and head_camera_trigger's stamps were 34.0 ms apart
+  (33.95 to 34.04). The mock does not cover claiming, releasing and missing boards in
+  `Pr2EthercatSystem`.
+- **On the robot (2026-11-28, motors halted, cameras off):** the changed hardware component starts,
+  all controllers are active, the outputs are available and unclaimed, and the log has the same
+  warnings as before and no errors.
+  - With `forearm_cameras:=true` and no joint controllers, both forearm triggers claimed their
+    outputs and were active. `set_waveform` with a constant 1 changed the `r_wrist_l_motor` board's
+    "Digital out" from 254 to 255, and 0 changed it back. The left board stayed at 254. So the
+    trigger is bit 0.
+  - **Not tested:** the left trigger's switching, the outputs on the projector board, the projector,
+    releasing an output, and a motor release.
+- **Loop overruns (same day, motors halted):** 120 to 145 a minute with all controllers (D34: about
+  12), with the controller manager at about 42 us (D34: the controllers added about 38 us). With
+  only `joint_state_broadcaster` and the two forearm triggers it was 5 a minute, with the controller
+  manager at 10 us. The last overruns of each second, sampled over a minute, were all just over
+  1 ms: 931 to 975 us in `read()` (the EtherCAT round trip and the state updates) and 35 to 77 us
+  in the controller manager. D57's extra work per cycle with unclaimed outputs takes about 0.04 us
+  in a benchmark outside the control loop, so it is unlikely to be the cause. There was no
+  comparison with the build before D57, and the cause is unknown. `Recent Control Loop Overruns`
+  counts since the last publish, about 1 s, not 30 s.
+- **Refs:** pr2_controllers (ethercat_trigger_controllers), pr2_ethercat_drivers (pr2_ros2_control).
+
+## D58: The camera synchronizer, and the forearm and stereo launch files
+
+- **Status:** accepted (2026-11-28).
+- **Decision:**
+  - `pr2_camera_synchronizer` is ported with ROS 1's timing. The read-only parameter `forearm`
+    replaces the `_no_forearm` script. The `projector_*.launch` files are dropped: use
+    `ros2 param set /camera_synchronizer_node projector_mode 1|2|3`.
+  - The cameras and their image processing run on c2 (`forearm_cameras.launch.py` and
+    `stereo_cameras.launch.py`, interface `eth1` by default). The triggers and the synchronizer run
+    on c1, next to the EtherCAT chain. `pr2.launch.py forearm_cameras:=true` and
+    `stereo_cameras:=true` start both sides, and need `commanding_enabled`. Both are off by
+    default. The trigger spawners are not part of "PR2 is ready".
+  - Each stereo pair has its own container: `stereo_image_proc.launch.py` would name all three the
+    same. `stereo_image_proc` comes from apt, as the rest of `image_pipeline` (D37).
+  - No Cameras group in `pr2_analyzers.yaml`. In Jazzy an analyzer without items is stale, even
+    without `expected` and `num_items`, so the group was stale with the cameras off and turned to
+    error with some of them on. The cameras' diagnostics are under Other.
+- **Difference from ROS 1:** every 10 s the synchronizer sends the camera settings again, along
+  with all waveforms (ROS 1: the waveforms except `prosilica_inhibit`). A setting it controls that
+  is changed by hand on a camera node is overwritten.
+- **Verified offline:** the timing tests, and the node test, which waits for pending requests before
+  it checks the 10 s refresh (it restarts nothing). With synthetic images, all three stereo pairs
+  gave the expected disparity (20.03 px for 20) and full-size point clouds, with
+  `stereo_image_proc` from a scratch build because it is not installed. The conditions and c2
+  arguments of `pr2.launch.py` were evaluated, not launched. Without cameras, the drivers report
+  that no camera matched the URL. The forearm launch file was only started that way.
+- **Refs:** pr2_robot (pr2_camera_synchronizer), pr2_ros2.
+
+## D59: The Kinect 2 driver ported, not started by pr2.launch.py
+
+- **Status:** accepted (2026-11-28).
+- **Context:** ROS 1 ran `kinect2_bridge` on the computer `pr2-head`, and the include in `pr2.launch`
+  was commented out. `pr2-head` does not answer, and neither c1 nor c2 has a Kinect 2 on USB.
+- **Decision:** `kinect2_registration` and `kinect2_bridge` are ported (code-iai, 0e2c5f6).
+  `libfreenect2` (fd64c5d) is built in the workspace with an added `package.xml`. The viewer, the
+  calibration tool and the metapackage have `AMENT_IGNORE`. The bridge is a component and runs as a
+  process, so that it can respawn. `kinect2.launch.py` has ROS 1's settings and is started by hand
+  on the computer with the sensor. There is no argument in `pr2.launch.py`, as no computer has one.
+  pr2_ros2_bringup does not depend on `kinect2_bridge`, so it builds without it.
+- **Build dependency:** libfreenect2 needs `libturbojpeg0-dev`. **Without it a full `colcon build`
+  fails at libfreenect2** (or use `--packages-skip libfreenect2 kinect2_registration
+  kinect2_bridge`). OpenCL, CUDA and OpenGL are used if they are found. They were not found on c1,
+  so depth and registration run on the CPU there.
+- **Differences from ROS 1:** `publish_tf` sends the transforms once on `/tf_static` (100 Hz on
+  `/tf` in ROS 1). After a failure in a frame or when starting the device the node exits and
+  respawns; ROS 1 stopped and stayed idle. A bad color frame unlocks the right mutex. The
+  calibrations are in the package's share directory; pass `calib_path` for others.
+- **Verified:** it builds in the full workspace build on c1, with `libturbojpeg0-dev` installed.
+  Without a sensor (the installed build) the bridge reports that there is
+  none, exits and respawns, and the three point cloud components load. **No images were processed
+  or published: it needs a test with a sensor.**
+- **Refs:** libfreenect2, iai_kinect2, pr2_ros2 (`kinect2.launch.py`).
+
 ## D60: Only the reading part of motorconf ported, as motorconf_read
 
 - **Status:** accepted (2026-11-28).

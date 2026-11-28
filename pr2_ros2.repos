@@ -14,6 +14,10 @@ repositories:
     type: git
     url: https://github.com/pr2-config-iai/freenect_stack.git
     version: ros-jazzy-main
+  iai_kinect2:
+    type: git
+    url: https://github.com/pr2-config-iai/iai_kinect2.git
+    version: ros-jazzy-main
   iai_pr2:
     type: git
     url: https://github.com/code-iai/iai_pr2.git
@@ -21,6 +25,10 @@ repositories:
   image_pipeline:
     type: git
     url: https://github.com/pr2-config-iai/image_pipeline.git
+    version: ros-jazzy-main
+  libfreenect2:
+    type: git
+    url: https://github.com/pr2-config-iai/libfreenect2.git
     version: ros-jazzy-main
   microstrain_3dmgx2_imu:
     type: git
@@ -50,7 +58,19 @@ repositories:
     type: git
     url: https://github.com/pr2-config-iai/pr2_robot.git
     version: ros-jazzy-main
+  prosilica_driver:
+    type: git
+    url: https://github.com/pr2-config-iai/prosilica_driver.git
+    version: ros-jazzy-main
+  prosilica_gige_sdk:
+    type: git
+    url: https://github.com/pr2-config-iai/prosilica_gige_sdk.git
+    version: ros-jazzy-main
   rqt_pr2_dashboard:
     type: git
     url: https://github.com/pr2-config-iai/rqt_pr2_dashboard.git
+    version: ros-jazzy-main
+  wge100_driver:
+    type: git
+    url: https://github.com/pr2-config-iai/wge100_driver.git
     version: ros-jazzy-main

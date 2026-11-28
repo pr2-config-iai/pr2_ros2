@@ -26,6 +26,8 @@ ros2 launch pr2_ros2_bringup pr2.launch.py start_controllers:=false teleop:=fals
 ros2 launch pr2_ros2_bringup pr2.launch.py commanding_enabled:=false start_controllers:=false  # read-only
 ros2 launch pr2_ros2_bringup pr2.launch.py hokuyos:=false localization:=false kinect:=false \
     batteries:=false computer_monitor:=false  # without c2
+ros2 launch pr2_ros2_bringup pr2.launch.py prosilica:=true    # cameras that are off by default, also
+                                                              # forearm_cameras and stereo_cameras
 ros2 launch pr2_ros2_bringup pr2.launch.py -s                 # all arguments
 ```
 
@@ -45,9 +47,11 @@ ROS 2 runs in a distrobox container on c1 (pr2a), next to ROS 1 on the host (dec
 one on c2 (pr2b), `ubuntu2404b`, for the Hokuyos (D35; it needs `ros-jazzy-urg-node`, `ros-jazzy-nav2-amcl`,
 `ros-jazzy-nav2-map-server`, `ros-jazzy-nav2-lifecycle-manager`, `libfreenect-dev`,
 `ros-jazzy-camera-info-manager`, `ros-jazzy-image-proc`, `ros-jazzy-depth-image-proc`,
-`ros-jazzy-image-transport-plugins`, and ssh from c1 to `pr2b` without a
+`ros-jazzy-image-transport-plugins`, `ros-jazzy-stereo-image-proc` for the stereo cameras (D58), and ssh from c1 to `pr2b` without a
 prompt). c1's container needs `ros-jazzy-robot-localization`; both need `sysstat` and
-`ntpsec-ntpdate` for the computer monitors (D44). Both use the same workspace, since the home directory is shared.
+`ntpsec-ntpdate` for the computer monitors (D44). Building the workspace needs `libturbojpeg0-dev`
+(libfreenect2, D59); without it, add
+`--packages-skip libfreenect2 kinect2_registration kinect2_bridge` to `colcon build`. Both use the same workspace, since the home directory is shared.
 
 `~/.bashrc` is shared with the host, and distrobox copies the host's environment into the
 container. To get a clean Jazzy environment with the workspace in container shells (decisions D13,
@@ -92,8 +96,11 @@ What is still to test on the robot and what is still to port: [`docs/open_items.
 | Torso IMU (`microstrain_3dmgx2_imu`, `imu_monitor`, on c1) | ported from upstream's ROS 2 branch, made to behave as ROS 1 (names, single thread), started from `pr2.launch.py`; tested on the robot (rate, stamps, self test, calibrate), its yaw changes in the EKF (D42, D43) |
 | Computer monitors (`pr2_computer_monitor`, on c1 and c2) | ported, started from `pr2.launch.py`: NTP (ntpsec's `ntpdate`), CPU temperature and usage (`mpstat`, missing under ROS 1; load thresholds for 32 cores, D45), drive temperature (hwmon instead of hddtemp) and disk usage; Computers group in the diagnostics (D44). c2's clock follows internet servers instead of c1 (WARN, about 4 ms) |
 | Wrist F/T sensor (left gripper) | ported (D48): ROS 1's `/etc/ros/noetic/ft.launch` converted to `pr2_ros2_control/config/ft.yaml` for the hardware node (`/ft/l_gripper_motor`); the cleaner is the C++ controller `l_wrist_ft` in the realtime loop (D50, in place of ROS 1's Python `wrist_ft_sensor_cleaner`): `/l_wrist_ft/wrench` (external wrench, ROS 1's `_zeroed`) and `wrench_unbiased` (`_clean`), services `tare`, `calibration_start` and `calibration_stop`, gravity from the joint positions; its parameters in `config/l_wrist_ft_params.yaml` of the checkout. Read at standstill on the robot, also through the controller (D50); tare and calibration not yet run on the robot |
+| Prosilica (c1) | ported, off by default (`prosilica:=true`); `prosilica.launch.py` and `pr2.launch.py` stream 2448x2050 at 2 Hz from the camera (D55) |
+| Forearm and stereo cameras (c2), their triggers, the projector and the synchronizer (c1) | ported, off by default (`forearm_cameras:=true`, `stereo_cameras:=true`); the forearm triggers run on the robot, but no WGE100 camera was found on c2's `eth1` (D56, D57); the rest is tested offline only (D58) |
+| Kinect 2 (`libfreenect2`, `iai_kinect2`) | ported, only started by hand (`kinect2.launch.py`); compiles, not tested with a sensor (D59) |
 | motorconf | only the reading part is ported (`motorconf_read`: saves the boards' motor configuration and compares it with `actuators.conf`), tested offline only (D60); writing is not ported |
-| Other cameras | not started |
+| Orbbec/Astra | not started |
 
 ## Known issues on the ROS 1 side
 
