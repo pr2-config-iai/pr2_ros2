@@ -791,8 +791,8 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
     90°, within 4 mm of the spot. 0.1 m/s for 5 s: 0.480 m forward, 0.481 m back to within 1 mm,
     measured 47 to 47.5 cm (1 to 2 % more in the odometry, as ROS 1 with the same
     `wheel_radius_multiplier` 1.0). Driving with the joystick feels like ROS 1.
-- **Known limits / next:** no mux on `/base_controller/command` yet (ROS 1 had one between teleop
-  and navigation); the head mode only holds the base, there is no head control from the joystick;
+- **Known limits / next:** no mux on `/base_controller/command` (ROS 1 had one between teleop
+  and navigation; not ported, D53); the head mode only holds the base, there is no head control from the joystick;
   decide later whether the casters go back to ROS 1's start behaviour; watch the 1 to 2 %
   odometry offset.
 
@@ -1744,6 +1744,30 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   the wrench and leaves the file unchanged; an undetermined calibration afterwards keeps the
   tared offset.
 - **Refs:** pr2_ethercat_drivers (pr2_ros2_control), pr2_ros2 (`pr2.launch.py`).
+
+## D53: No command mux on /base_controller/command
+
+- **Status:** accepted (2026-11-28). Closes the mux open item of D32.
+- **Context:** IAI's `pr2_teleop_joy_ds4.launch` ran a `topic_tools` mux, `cmd_vel_mux`, with
+  output `base_controller/command` and inputs `/navigation/cmd_vel` and `/teleop/cmd_vel`.
+  `teleop_pr2` (`use_mux: true`) switched it to `/teleop/cmd_vel` when the deadman went down and
+  back to the previous input on release. The ROS 2 teleop (D32) publishes straight on
+  `/base_controller/command`.
+- **Decision (the user's):** not ported. Teleop keeps publishing on `/base_controller/command`
+  directly. Nothing else commands the base on ROS 2. If a navigation stack or another base command
+  source is added later, the arbitration between it and teleop is decided then.
+- **Refs:** pr2_ros2 (`teleop.launch.py`, `pr2_teleop_base.py`).
+
+## D54: No tf2_buffer_server
+
+- **Status:** accepted (2026-11-28).
+- **Context:** ROS 1's `pr2.launch` started `tf2_ros/buffer_server` (`tf2_buffer_server`,
+  `buffer_size` 120 s), which answers tf lookups over an action for clients without their own
+  buffer (`tf2_ros::BufferClient`). No package in the ROS 2 workspace uses a `BufferClient`.
+- **Decision (the user's):** not ported. Consumers keep their own tf buffer (`tf2_ros::Buffer`
+  with a `TransformListener`). If a consumer needs the action-based tf later, `tf2_ros` has a
+  `buffer_server` for ROS 2 with the same `buffer_size` parameter.
+- **Refs:** pr2_ros2 (`pr2.launch.py`).
 
 ## D55: The Prosilica camera ported, off by default
 

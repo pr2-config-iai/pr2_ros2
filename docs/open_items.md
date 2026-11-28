@@ -1,6 +1,6 @@
 # Open items of the ROS 2 port
 
-Collected from [`decisions.md`](decisions.md) (D1 to D52, D55 to D60) and the comparison with what ROS 1's
+Collected from [`decisions.md`](decisions.md) (D1 to D60) and the comparison with what ROS 1's
 `robot.launch`, `pr2.launch` and `pr2-c2.launch` (pr2_fixes) start. Strike an item when it is
 done and note where (a D entry or a commit). Open development work that ROS 1 never had (velocity
 feedforward, tuning) is not listed here; it is in D28, D30 and D31.
@@ -52,6 +52,7 @@ Ported and tested offline or only partly on the robot.
    No calibration at startup or during the joint calibration. Mass and centre of mass only change
    with the gripper hardware. The offset drifts, most of all while the sensor warms up after power
    on, so tare right before a task that uses the sensor, as in ROS 1.
+
 9. **Changed hardware component (D57).** Started on the robot on 2026-11-28 with the cameras off and
    the motors halted:
    - all controllers were active, and the new outputs available and unclaimed;
@@ -96,26 +97,19 @@ Ported and tested offline or only partly on the robot.
 ## To port
 
 What ROS 1 ran on the robot that ROS 2 does not have yet. ROS 1's trajectory controllers and
-`point_head_action` (D39) and `ethercat_relay` (D46) are not ported on purpose.
+`point_head_action` (D39), `ethercat_relay` (D46), the command mux on `/base_controller/command`
+(D53) and `tf2_buffer_server` (D54) are not ported on purpose.
 
-1. ~~**Wrist F/T sensor (D4).** ROS 1 ran `/etc/ros/noetic/ft.launch` (left gripper, ft12396, wg035
-   parameters) and `wrist_ft_sensor_cleaner`. The robot's `ft*.yaml` must first be converted to
-   the new parameter layout of `ethercat_hardware` (D4).~~ Ported in D48; the robot test is item 8
-   above.
-2. **`laser_tilt_controller` (D35, D39).** A `LaserScannerTrajController` from
+1. **`laser_tilt_controller` (D35, D39).** A `LaserScannerTrajController` from
    `pr2_default_controllers`. Nothing at IAI commanded it under ROS 1. Its joint is now commanded
    and calibrated (D47).
-3. **Joystick torso and head (D32).** IAI's DS4 teleop moved the torso with buttons 2 (up) and
+2. **Joystick torso and head (D32).** IAI's DS4 teleop moved the torso with buttons 2 (up) and
    1 (down), and the head while button 6 was held. Both went through `torso_controller` and
    `head_traj_controller`, which are not ported (D39). The ROS 2 teleop only holds the base at 0
    while button 6 is held. Under velocity control both need a new design.
-4. **Command mux on `/base_controller/command` (D32).** ROS 1 had one between teleop and
-   navigation.
-5. **`sound_play`** (on c2 in ROS 1).
-6. **`tf2_buffer_server`** (buffer size 120 s in ROS 1). Only needed if a consumer uses the
-   action-based tf.
-7. **`runtime_logger`.** ROS 1 recorded `/diagnostics` and `/motor_trace/*` to `/hwlog`.
-8. **Tools:**
+3. **`sound_play`** (on c2 in ROS 1).
+4. **`runtime_logger`.** ROS 1 recorded `/diagnostics` and `/motor_trace/*` to `/hwlog`.
+5. **Tools:**
    - **`motorconf`: half ported (D60).** Reading is done (`motorconf_read`, robot test: item 13
      above). **Writing (`-p` for one board, `-U` for the heating config of all boards) is not
      ported.** `motorconf.cpp` is still the ROS 1 code and is not built. It is only needed to
@@ -138,11 +132,11 @@ What ROS 1 ran on the robot that ROS 2 does not have yet. ROS 1's trajectory con
      after `-p` should write the missing CRC, but it rewrites the heating config of **all** boards it
      recognizes, so look at the `--compare` result first.
    - `fingertip_pressure` (D4): not ported.
-9. **Cameras:**
+6. **Cameras:**
    - the Orbbec (`2bc5:0402`) on c2 and the Astra in the robot description (ROS 1's `add-astra`
      branch, D37);
    - ~~optional, because they were off in ROS 1: prosilica, the forearm and stereo cameras,
      kinect2~~: ported (D55 to D59), off by default; kinect2 is only started by hand. The tests
      still to do on the robot are items 9 to 12 above.
-10. **Optional, because they were off in ROS 1:** `wifi_ddwrt`, `network_detector`,
-    `wifi_monitor.py`, `nvidia_temp.py` (D44).
+7. **Optional, because they were off in ROS 1:** `wifi_ddwrt`, `network_detector`,
+   `wifi_monitor.py`, `nvidia_temp.py` (D44).
