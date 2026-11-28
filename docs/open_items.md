@@ -1,6 +1,6 @@
 # Open items of the ROS 2 port
 
-Collected from [`decisions.md`](decisions.md) (D1 to D51) and the comparison with what ROS 1's
+Collected from [`decisions.md`](decisions.md) (D1 to D52) and the comparison with what ROS 1's
 `robot.launch`, `pr2.launch` and `pr2-c2.launch` (pr2_fixes) start. Strike an item when it is
 done and note where (a D entry or a commit). Open development work that ROS 1 never had (velocity
 feedforward, tuning) is not listed here; it is in D28, D30 and D31.
@@ -34,9 +34,24 @@ Ported and tested offline or only partly on the robot.
    - port 3's IBPS reports no batteries: check whether the pack is missing or disconnected.
 7. **Tilt Hokuyo driver (D35).** `tilt_laser:=true` has not been run. Only the base laser was
    verified.
-8. **Wrist F/T sensor (D48, D50, D51).** The driver was read at standstill (D48). The `l_wrist_ft`
-   controller (D50) has not run on the robot yet; the checklist is at the end of D50: the tare at
-   rest, then `/l_wrist_ft/wrench` in other poses and a recalibration once the arm may move.
+8. **Wrist F/T sensor (D48, D50 to D52).** At standstill on the robot:
+   - the driver works (D48);
+   - with D51, the `l_wrist_ft` controller activates;
+   - a tare (`/l_wrist_ft/tare`) moved the force offset by [1.17, 0.38, 0.77] N. That is the drift
+     `wrench` showed at rest before. That tare was saved to the file; since D52 a tare is no
+     longer saved (the file stays at ROS 1's values).
+
+   Still to do once the arm may move: check the stored mass and centre of mass (ROS 1's
+   calibration, never checked):
+   - Tare in one pose.
+   - Read `/l_wrist_ft/wrench` at rest in several clearly different wrist orientations.
+   - If it stays within about 0.1 to 0.2 N, they are fine and stay as they are.
+   - If the error changes with the orientation, run one calibration (`calibration_start`, 4 to 6
+     still poses, `calibration_stop`) and commit `config/l_wrist_ft_params.yaml`.
+
+   No calibration at startup or during the joint calibration. Mass and centre of mass only change
+   with the gripper hardware. The offset drifts, most of all while the sensor warms up after power
+   on, so tare right before a task that uses the sensor, as in ROS 1.
 
 ## To port
 

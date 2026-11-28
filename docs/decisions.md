@@ -1724,3 +1724,23 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
 - **To test on the robot:** D50's checklist; the hardware log now shows "Sensor
   'l_wrist_ft_sensor': force/torque sensor l_gripper_motor".
 - **Refs:** pr2_ethercat_drivers (pr2_ros2_control).
+
+## D52: The tare is not saved
+
+- **Status:** accepted (2026-11-28). Amends D50.
+- **Context:** D50 followed ROS 1, where `update_offset` wrote the offset to the parameter file.
+  On the robot, the tare after the restart for D51 moved the force offset by
+  [1.17, 0.38, 0.77] N. Those are the months of drift since the file's offset was measured. A
+  saved tare is only a start value until the next tare, and every use of the sensor tares first
+  anyway, as Boxy's CRAM code does. Saving it rewrites a file in git on every tare.
+- **Decision (the user's):** `/l_wrist_ft/tare` sets the offset in memory only. The file holds
+  what persists: mass and centre of mass, plus the calibration's offset as a start value. Only
+  `calibration_stop` writes it, after a determined fit. A calibration that is not determined
+  restores the parameters from before it started, including a tare made since the start. The
+  tared file from the robot run was reverted to ROS 1's values. Not added: a tare when the
+  controller activates. Right after power on the offset is least stable, so the rule stays: tare
+  right before a task that uses the sensor.
+- **Verified:** `test_ft_cleaner_controller` (`TareMakesZeroedZeroAndIsNotSaved`): the tare zeroes
+  the wrench and leaves the file unchanged; an undetermined calibration afterwards keeps the
+  tared offset.
+- **Refs:** pr2_ethercat_drivers (pr2_ros2_control), pr2_ros2 (`pr2.launch.py`).

@@ -35,9 +35,10 @@
 - The left wrist F/T sensor: pr2_control.launch.py gives the hardware node ROS 1's ft.launch
   parameters (raw on /ft/l_gripper_motor, D48); the l_wrist_ft controller (D50, in place of ROS 1's
   wrist_ft_sensor_cleaner) publishes /l_wrist_ft/wrench (the external wrench) and wrench_unbiased
-  and offers the tare (/l_wrist_ft/tare) and the calibration. Its offset, mass and centre of mass
-  are in pr2_ros2_control's config/l_wrist_ft_params.yaml of the source checkout, which a tare or a
-  recalibration rewrites: commit it afterwards. Without the checkout, the installed copy.
+  and offers the tare (/l_wrist_ft/tare, in memory only: tare before each use, D52) and the
+  calibration. Its mass, centre of mass and start offset are in pr2_ros2_control's
+  config/l_wrist_ft_params.yaml of the source checkout, which a calibration rewrites: commit it
+  afterwards. Without the checkout, the installed copy.
 
 Once every spawner has finished, a "PR2 is ready" line says so, or names the controllers that
 did not start.
@@ -82,8 +83,8 @@ CONTROLLERS = ['r_arm_velocity_controller', 'l_arm_velocity_controller', 'torso_
 def l_wrist_ft_param_file():
     """A parameter file with l_wrist_ft's params_file (D50): config/l_wrist_ft_params.yaml of
     pr2_ros2_control in the source checkout of the workspace it is installed from
-    (<ws>/install/pr2_ros2_control -> <ws>/src/pr2_ethercat_drivers/pr2_ros2_control), so that a tare
-    or recalibration lands in git and a rebuild does not overwrite it; else the installed copy."""
+    (<ws>/install/pr2_ros2_control -> <ws>/src/pr2_ethercat_drivers/pr2_ros2_control), so that a
+    calibration lands in git and a rebuild does not overwrite it; else the installed copy."""
     workspace = os.path.dirname(os.path.dirname(get_package_prefix('pr2_ros2_control')))
     path = os.path.join(workspace, 'src', 'pr2_ethercat_drivers', 'pr2_ros2_control', 'config', 'l_wrist_ft_params.yaml')
     if not os.path.isfile(path):
