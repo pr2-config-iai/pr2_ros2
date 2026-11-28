@@ -1744,3 +1744,40 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   the wrench and leaves the file unchanged; an undetermined calibration afterwards keeps the
   tared offset.
 - **Refs:** pr2_ethercat_drivers (pr2_ros2_control), pr2_ros2 (`pr2.launch.py`).
+
+## D60: Only the reading part of motorconf ported, as motorconf_read
+
+- **Status:** accepted (2026-11-28).
+- **Context:** ROS 1's `motorconf` writes the actuator info (EEPROM page 4095) and the heating model
+  config (page 4093) to the motor control boards. A mistake there is permanent and also affects
+  ROS 1: a wrong `encoder_reduction` sign, for example, reverses the effort. According to a comment
+  in `motor_heating_model.h`, page 4094 between them holds the board's own config, which `motorconf`
+  cannot restore. `actuators.conf` may also differ from what is on the boards. There was no backup.
+- **Decision:** a new program, `motorconf_read`, with no code that writes to an EEPROM:
+  - `--dump DIR` saves pages 4093 to 4095 of every WG005, WG006 and WG021, with a manifest with
+    checksums, into a new directory. It never overwrites a dump.
+  - `--compare DIR` compares a dump with `actuators.conf` field by field, without hardware. It also
+    reports invalid CRCs and duplicate names. Page 4094 is only saved.
+- **On the bus:** it takes the interface lock (D5) first, because eml's scan resets the
+  communication setup of all devices, as at every driver start. The boards only go to SAFEOP, which
+  is enough for the mailbox: never OP, and no process data. A page read writes the read request and
+  zeros to the board's volatile SPI buffer, as at every driver start. The boards' `initialize()` is
+  not called. At the end they go to PREOP.
+- **Checks:** every page is read in two passes, because the mailbox can return old data. Pages that
+  differ between the passes, pages of only zeros, unknown devices and boards that cannot be read
+  make the dump incomplete (exit code 1). The test `motorconf_read_no_write` checks that the
+  program does not call the functions that write to a board or send process data. It only checks
+  the program's own calls, not those inside the libraries.
+- **Found in ROS 1's motorconf (not fixed, `motorconf.cpp` is not built):** `-p` writes the heating
+  config without its CRC and enforce flag (`config.heating_config_` instead of `heating_config`).
+  The driver then only warns and runs that motor without the heating model. From the code, `-U`
+  afterwards writes it correctly. `--compare` reports such boards. motorconf also takes no
+  interface lock, does not read back what it wrote, and returns 0 after errors.
+- **If writing is ported:** off by default, one selected board at a time, only pages 4093 and 4095,
+  with the lock, a dump first, a confirmation and a read-back. Test it on a spare or replacement
+  board first.
+- **Verified offline:** the parser, the comparison (all 46 actuators, and a board as `-p` leaves it)
+  and saving and loading dumps, including damaged ones, with made-up boards. `--dump` refuses to run
+  when the lock is held (tested with an interface that does not exist). **Not run on the robot: no
+  EEPROM has been read with it yet.**
+- **Refs:** pr2_ethercat_drivers (ethercat_hardware: `motorconf_read`).

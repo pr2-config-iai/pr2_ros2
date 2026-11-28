@@ -1,6 +1,6 @@
 # Open items of the ROS 2 port
 
-Collected from [`decisions.md`](decisions.md) (D1 to D52) and the comparison with what ROS 1's
+Collected from [`decisions.md`](decisions.md) (D1 to D52, D60) and the comparison with what ROS 1's
 `robot.launch`, `pr2.launch` and `pr2-c2.launch` (pr2_fixes) start. Strike an item when it is
 done and note where (a D entry or a commit). Open development work that ROS 1 never had (velocity
 feedforward, tuning) is not listed here; it is in D28, D30 and D31.
@@ -52,6 +52,19 @@ Ported and tested offline or only partly on the robot.
    No calibration at startup or during the joint calibration. Mass and centre of mass only change
    with the gripper hardware. The offset drifts, most of all while the sensor warms up after power
    on, so tare right before a task that uses the sensor, as in ROS 1.
+13. **EEPROM backup with `motorconf_read` (D60).** Built and tested offline only, no EEPROM has been
+    read with it yet. With the ROS 1 and ROS 2 drivers stopped and the e-stop pressed:
+    - `ros2 run --prefix pr2-rt ethercat_hardware motorconf_read --dump <new directory>` must exit
+      with 0. An incomplete dump (exit code 1) is not a backup: find the cause and dump again into
+      another new directory.
+    - Check that every actuator that `read_only_check` lists is in the dump.
+    - Make a second dump. The pages and the manifest must be the same (`diff -r`).
+    - `ros2 run ethercat_hardware motorconf_read --compare <directory>`: look into every difference
+      and note the result in a new D entry. Exit code 2 means differences, which can be intended.
+      **Do not "fix" them with ROS 1's `motorconf`** before the cause is known. An invalid heating
+      CRC means that the motor runs without the heating model, perhaps because of the `-p` bug (D60).
+    - Keep the dump somewhere safe, also off the robot.
+    - Start the driver afterwards and check that it comes up as before, without recalibrating.
 
 ## To port
 
@@ -75,7 +88,29 @@ What ROS 1 ran on the robot that ROS 2 does not have yet. ROS 1's trajectory con
 6. **`tf2_buffer_server`** (buffer size 120 s in ROS 1). Only needed if a consumer uses the
    action-based tf.
 7. **`runtime_logger`.** ROS 1 recorded `/diagnostics` and `/motor_trace/*` to `/hwlog`.
-8. **Tools: `motorconf`, `fingertip_pressure` (D4).**
+8. **Tools:**
+   - **`motorconf`: half ported (D60).** Reading is done (`motorconf_read`, robot test: item 13
+     above). **Writing (`-p` for one board, `-U` for the heating config of all boards) is not
+     ported.** `motorconf.cpp` is still the ROS 1 code and is not built. It is only needed to
+     replace a board or to change its motor configuration. Still to do:
+     - First do item 13: without a complete dump there is nothing to restore from.
+     - Write a separate program, so that `motorconf_read` stays without write code. Use the parser
+       in `motorconf_data`, and D60's safeguards: off by default, one selected board, only pages
+       4093 and 4095, the interface lock, a dump first, a confirmation and a read-back.
+     - Fix the `-p` bug: write `heating_config` (with CRC and enforce flag), not
+       `config.heating_config_`. Return an error when something fails, and refuse names that are too
+       long.
+     - Decide whether it should also restore pages 4093 and 4095 from a dump. Never write page 4094.
+     - Test in this order: offline with a fake EEPROM (only pages 4093 and 4095 may be written); a
+       dry run compared with the dump; the first write on a spare or replacement board, with a
+       read-back of all three pages. Then check the names and values, and move the changed joint
+       supervised, with low effort and the e-stop within reach.
+
+     Until then there is only ROS 1's `motorconf` (built in pr2_fixes, not tried for this port). It
+     has the `-p` bug and takes no interface lock, so stop both drivers and make a dump first. `-U`
+     after `-p` should write the missing CRC, but it rewrites the heating config of **all** boards it
+     recognizes, so look at the `--compare` result first.
+   - `fingertip_pressure` (D4): not ported.
 9. **Cameras:**
    - the Orbbec (`2bc5:0402`) on c2 and the Astra in the robot description (ROS 1's `add-astra`
      branch, D37);

@@ -92,7 +92,8 @@ What is still to test on the robot and what is still to port: [`docs/open_items.
 | Torso IMU (`microstrain_3dmgx2_imu`, `imu_monitor`, on c1) | ported from upstream's ROS 2 branch, made to behave as ROS 1 (names, single thread), started from `pr2.launch.py`; tested on the robot (rate, stamps, self test, calibrate), its yaw changes in the EKF (D42, D43) |
 | Computer monitors (`pr2_computer_monitor`, on c1 and c2) | ported, started from `pr2.launch.py`: NTP (ntpsec's `ntpdate`), CPU temperature and usage (`mpstat`, missing under ROS 1; load thresholds for 32 cores, D45), drive temperature (hwmon instead of hddtemp) and disk usage; Computers group in the diagnostics (D44). c2's clock follows internet servers instead of c1 (WARN, about 4 ms) |
 | Wrist F/T sensor (left gripper) | ported (D48): ROS 1's `/etc/ros/noetic/ft.launch` converted to `pr2_ros2_control/config/ft.yaml` for the hardware node (`/ft/l_gripper_motor`); the cleaner is the C++ controller `l_wrist_ft` in the realtime loop (D50, in place of ROS 1's Python `wrist_ft_sensor_cleaner`): `/l_wrist_ft/wrench` (external wrench, ROS 1's `_zeroed`) and `wrench_unbiased` (`_clean`), services `tare`, `calibration_start` and `calibration_stop`, gravity from the joint positions; its parameters in `config/l_wrist_ft_params.yaml` of the checkout. Read at standstill on the robot, also through the controller (D50); tare and calibration not yet run on the robot |
-| Other cameras, motorconf | not started |
+| motorconf | only the reading part is ported (`motorconf_read`: saves the boards' motor configuration and compares it with `actuators.conf`), tested offline only (D60); writing is not ported |
+| Other cameras | not started |
 
 ## Known issues on the ROS 1 side
 
