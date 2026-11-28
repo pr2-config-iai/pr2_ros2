@@ -98,12 +98,17 @@ diag_agg:
           path: Base Hokuyo
           find_and_remove_prefix: ['base_hokuyo_node']
           num_items: 2
-    # ROS 1's Devices group also had the joystick and sound_play; only the IMU is ported so far
-    # (imu_node's 3 items + imu_monitor's 'imu_node: Imu Drift Monitor', D42).
+    # ROS 1's Devices group without the joystick: sound_play (on c2, D62) and the IMU (imu_node's 3
+    # items + imu_monitor's 'imu_node: Imu Drift Monitor', D42).
     devices:
       type: diagnostic_aggregator/AnalyzerGroup
       path: Devices
       analyzers:
+        sound:
+          type: diagnostic_aggregator/GenericAnalyzer
+          path: Sound
+          num_items: 1
+          contains: ['sound_play']
         imu:
           type: diagnostic_aggregator/GenericAnalyzer
           path: IMU

@@ -1,6 +1,6 @@
 # Open items of the ROS 2 port
 
-Collected from [`decisions.md`](decisions.md) (D1 to D61) and the comparison with what ROS 1's
+Collected from [`decisions.md`](decisions.md) (D1 to D62) and the comparison with what ROS 1's
 `robot.launch`, `pr2.launch` and `pr2-c2.launch` (pr2_fixes) start. Strike an item when it is
 done and note where (a D entry or a commit). Open development work that ROS 1 never had (velocity
 feedforward, tuning) is not listed here; it is in D28, D30 and D31.
@@ -107,6 +107,43 @@ Ported and tested offline or only partly on the robot.
     - The slowdown at the limits: pan ±2.7 rad, tilt -0.34 and 1.27 rad, torso 0.013 and 0.3 m. The
       efforts on `controller_state` must not run up to the controllers' clamps there.
     - After an e-stop release the head tilt is beyond its limit (D34): it must still move back in.
+15. **Speaker (D62).** Works on c2 at volume 0, also with the commands below from c1. Nobody has heard
+    it yet, and it was not started from `pr2.launch.py`. With `pr2.launch.py` running, in a container
+    shell on c1 (the volume is from 0 to 1). Wait for each sound to end: a new `say.py`,
+    `playbuiltin.py` or action goal cuts off the sound before it.
+    - **Speech:** "Hello" must be heard from the robot's speaker and be understandable. Start at 0.3,
+      then raise it and note a good volume:
+
+      ```bash
+      ros2 run sound_play say.py 'Hello' voice_kal_diphone 0.3
+      ```
+    - **Built-in sounds:** 2 to 5 must be heard. 1 (`BACKINGUP`) is played at (volume + 0.1) / 2, so
+      it is never silent:
+
+      ```bash
+      ros2 run sound_play playbuiltin.py 2 0.3
+      ```
+    - **Loop and stop:** the first command must repeat the sound until the second one stops it. Do not
+      use `shutup.py`, it crashes (D62).
+
+      ```bash
+      ros2 topic pub --once -w 1 /robotsound sound_play_msgs/msg/SoundRequest "{sound: 3, command: 2, volume: 0.3}"
+      ros2 topic pub --once -w 1 /robotsound sound_play_msgs/msg/SoundRequest "{sound: -1, command: 0}"
+      ```
+    - **Action:** run it twice. The sound must be heard and the goal must end with `SUCCEEDED` both
+      times:
+
+      ```bash
+      ros2 action send_goal /sound_play sound_play_msgs/action/SoundRequest \
+          "{sound_request: {sound: 3, command: 1, volume: 0.3}}"
+      ```
+    - **Diagnostics:** Devices / Sound must be OK. This does not show that the speaker works: the node
+      reports OK even when it cannot open the device (as ROS 1's).
+    - **Stop:** after Ctrl-C of `pr2.launch.py`, no `soundplay_node.py` may be left on c2.
+    - If nothing is heard: on c2's host, `head -1 /proc/asound/Speaker/pcm0p/sub0/status` must say
+      `RUNNING` during a sound (best during the loop). If it does, check the speaker's volume and mute
+      (`alsamixer -c Speaker`). If it says `closed`, check that `id ease` in the container lists
+      `audio`, and the device name (`aplay -L`).
 
 ## To port
 
@@ -119,7 +156,7 @@ What ROS 1 ran on the robot that ROS 2 does not have yet. ROS 1's trajectory con
    and calibrated (D47).
 2. ~~**Joystick torso and head (D32).**~~ Ported in D61, as velocity references; the robot test is
    item 14 above.
-3. **`sound_play`** (on c2 in ROS 1).
+3. ~~**`sound_play`** (on c2 in ROS 1).~~ Ported in D62; the robot test is item 15 above.
 4. **`runtime_logger`.** ROS 1 recorded `/diagnostics` and `/motor_trace/*` to `/hwlog`.
 5. **Tools:**
    - **`motorconf`: half ported (D60).** Reading is done (`motorconf_read`, robot test: item 13

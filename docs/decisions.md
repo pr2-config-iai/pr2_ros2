@@ -2015,3 +2015,76 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   is no acceleration limit: a button press or release is a velocity step, at most 0.01 m/s for the
   torso (as tested in D31) and 0.3 rad/s for the head (D31 tested steps of 0.2 rad/s).
 - **Refs:** pr2_ros2 (`pr2_teleop_base.py`, `teleop.launch.py`).
+
+## D62: sound_play from upstream's ros2 branch, with ROS 1's main loop
+
+- **Status:** accepted (2026-11-28), tested on c2's speaker at volume 0 (2026-11-29), not heard yet.
+- **Context:** ROS 1's `pr2-c2.launch` ran Noetic's `sound_play` 0.3.18 (`soundplay_node.py`, node
+  `sound_play`, no parameters) on c2, where the speaker is (Logitech USB). Nothing in our
+  workspaces uses it. Jazzy has the apt package `ros-jazzy-sound-play` 0.4.1, with the same topic
+  (`/robotsound`), action (`/sound_play`) and sound code. The messages are now in
+  `sound_play_msgs`. Its main loop, ported to a 10 Hz timer, has three bugs:
+  - **Deadlock:** the timer holds a non-reentrant mutex and takes it again in `cleanup()` when a
+    sound is cached, typically after an action goal. Fixed upstream on 2026-11-15 (#290; #291 fixes
+    goal preemption), not released yet.
+  - **Sounds cannot be stopped:** the timer empties the sound caches every 0.1 s, so `PLAY_STOP`
+    does not find the sound. A looping sound plays until the node stops. Not fixed upstream.
+  - **False error:** the diagnostics report "Can't open sound device." at 10 Hz. Not fixed upstream
+    (issue #285 is open).
+- **Decision:**
+  - **`audio_common`**: a fork `pr2-config-iai/audio_common`, with `ros-jazzy-main` on upstream's
+    `ros2` branch (8e97bc7). Only `sound_play` and `sound_play_msgs` are built (`COLCON_IGNORE` in
+    the others).
+    - The caches are created once. A 1 Hz timer publishes the diagnostics and purges old sounds, as
+      ROS 1's loop did. Two new tests cover this.
+    - The node exits without a traceback on SIGINT.
+  - **`pr2_ros2_bringup`**: `sound.launch.py` runs the node with ROS 1's name. `c2.launch.py` starts
+    it with argument `sound` (default true), which `pr2.launch.py` passes through `pr2b_run.py`. The
+    ssh to c2 also starts for it, so "without c2" now needs `sound:=false` as well.
+  - **Device:** `default:CARD=Speaker` (argument `sound_device`). ROS 1 used ALSA's `default`, which
+    c2's `/etc/asound.conf` sets to card 3, the speaker. The container does not have that file, and
+    there card 0 is the NVidia HDMI output. The name also still works if the card numbers change.
+  - The analyzers get ROS 1's Devices / Sound back.
+- **Alternatives:** the apt package (the bugs above); `/etc/asound.conf` in the container (lost when
+  the container is recreated, and uses the card number).
+- **Differences from ROS 1:** there are no text-to-speech plugins (upstream's ROS 2 version only has
+  festival, which was ROS 1's default). The diagnostics still stop while an action goal plays, as in
+  ROS 1.
+- **Needs on c2 (done on 2026-11-29):**
+  - the packages `festival`, `festvox-kallpc16k`, `gstreamer1.0-alsa`, `gstreamer1.0-plugins-good`,
+    `gstreamer1.0-plugins-ugly`, `gstreamer1.0-tools`, `gir1.2-gstreamer-1.0` and
+    `gir1.2-gst-plugins-base-1.0` in the container (`rosdep` installs them);
+  - the container's user in the group `audio`: `/dev/snd/*` is `root:audio` 0660, and `ease` was in
+    `audio` on the host but not in the container. In the container: `sudo usermod -aG audio ease`.
+- **Tested offline on c1 (ROS domain 77, nothing played):**
+  - `sound_play`'s tests pass (23 C++, 5 Python).
+  - The apt 0.4.1 node, on ALSA's `null` device, reported the error at 10 Hz. Its action goals got no
+    result and its diagnostics stopped. `null` also freezes our node (below), so that run does not
+    show that the deadlock was the cause.
+  - Our node with a silent real-time GStreamer sink (`fakesink`) in place of `alsasink`:
+    - diagnostics OK at 1 Hz, and Devices / Sound OK in the aggregator;
+    - a looping sound stays counted as playing until `PLAY_STOP` stops it;
+    - action goals for a built-in sound and for speech succeed, also from the cache. A stand-in
+      replaced festival's `text2wave`.
+  - `sound.launch.py` through `pr2b_run.sh` stops cleanly (idle, on `null`).
+  - On ALSA's `null` device, our node freezes as soon as it plays, with a GStreamer thread at 100 %
+    CPU. It does not with `fakesink`, so `null` is the likely cause (no backtrace was possible). Do
+    not test with `null`.
+- **Verified on c2 (2026-11-29), at volume 0:** `sound.launch.py` started from c1 through
+  `pr2b_run.py`, with the default device and festival, on ROS domain 77. The test client also ran on
+  c2. The speaker's state is from `/proc/asound/Speaker/pcm0p/sub0`:
+  - a looping sound kept it `RUNNING` (48 kHz stereo) for 6 s, and after `PLAY_STOP` it was `closed`;
+  - three action goals in a row succeeded, with the speaker `RUNNING`: a built-in sound (0.7 s),
+    festival speech (2.3 s) and the same speech from the cache (2.0 s);
+  - diagnostics were OK at 1 Hz whenever they were measured (idle, looping, after the stop, at the end);
+  - the node stopped cleanly, with nothing left on c2 and the speaker `closed`.
+
+  Then the same setup with discovery on the subnet: `say.py`, `playbuiltin.py`, a loop and its stop
+  with `ros2 topic pub`, and `ros2 action send_goal` all worked from c1. `playbuiltin.py`'s sound was
+  cut off by `say.py`, which came right after it, as intended (#291).
+
+  Not tested: whether it can be heard, and the start from `pr2.launch.py` (open_items.md).
+- **Found, not fixed:** upstream's `shutup.py` crashes at startup, because it creates `SoundClient()`
+  without the node. Publish the stop request on `/robotsound` instead (open_items.md).
+- **Note:** `BACKINGUP` is never silent. The node plays it at (volume + 0.1) / 2, as in ROS 1.
+- **Refs:** audio_common (`soundplay_node.py`), pr2_ros2 (`sound.launch.py`).

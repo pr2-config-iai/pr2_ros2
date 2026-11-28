@@ -15,8 +15,8 @@ board (with the e-stop auto restart), the diagnostic and dashboard aggregators, 
 with commanding enabled for every joint that has a controller (effort fraction 1.0), the arm,
 torso, head, base, odometry and gripper controllers, the gripper action servers and the joystick
 teleop, the odometry filter, the computer monitors (D44), and, over ssh on c2, the base Hokuyo
-(D35), map server and amcl (D36), the head Kinect (D37), the battery servers (D38) and c2's
-computer monitors. It logs `PR2 is ready` once every controller is
+(D35), map server and amcl (D36), the head Kinect (D37), the battery servers (D38), c2's
+computer monitors and the speaker (D62). It logs `PR2 is ready` once every controller is
 active; the motors stay halted until the e-stop is released.
 
 ```bash
@@ -25,14 +25,14 @@ ros2 launch pr2_ros2_bringup pr2.launch.py start_controllers:=false teleop:=fals
     commanded_joints:=head_pan_joint,head_tilt_joint max_effort_fraction:=0.6   # one group, for tests
 ros2 launch pr2_ros2_bringup pr2.launch.py commanding_enabled:=false start_controllers:=false  # read-only
 ros2 launch pr2_ros2_bringup pr2.launch.py hokuyos:=false localization:=false kinect:=false \
-    batteries:=false computer_monitor:=false  # without c2
+    batteries:=false computer_monitor:=false sound:=false  # without c2
 ros2 launch pr2_ros2_bringup pr2.launch.py prosilica:=true    # cameras that are off by default, also
                                                               # forearm_cameras and stereo_cameras
 ros2 launch pr2_ros2_bringup pr2.launch.py -s                 # all arguments
 ```
 
 The Hokuyos are on c2, in the container `ubuntu2404b`; `pr2.launch.py` starts `c2.launch.py` there
-(Hokuyos, map server, amcl, head Kinect) through ssh (`pr2b_run.py`). By hand, with `hokuyos:=false
+(Hokuyos, map server, amcl, head Kinect, speaker, ...) through ssh (`pr2b_run.py`). By hand, with `hokuyos:=false
 localization:=false kinect:=false` on c1: `ros2 launch pr2_ros2_bringup c2.launch.py` on c2. The
 Kinect publishes under `/kinect_head` (ROS 1's topics); its 9.8 MB point clouds reach c1 at about
 3 Hz only, so use the images across machines (D37). Localization: set
@@ -49,7 +49,8 @@ one on c2 (pr2b), `ubuntu2404b`, for the Hokuyos (D35; it needs `ros-jazzy-urg-n
 `ros-jazzy-camera-info-manager`, `ros-jazzy-image-proc`, `ros-jazzy-depth-image-proc`,
 `ros-jazzy-image-transport-plugins`, `ros-jazzy-stereo-image-proc` for the stereo cameras (D58), and ssh from c1 to `pr2b` without a
 prompt). c1's container needs `ros-jazzy-robot-localization`; both need `sysstat` and
-`ntpsec-ntpdate` for the computer monitors (D44). Building the workspace needs `libturbojpeg0-dev`
+`ntpsec-ntpdate` for the computer monitors (D44). For the speaker, c2's container needs the packages
+listed in D62 and its user in the group `audio` (`sudo usermod -aG audio ease`). Building the workspace needs `libturbojpeg0-dev`
 (libfreenect2, D59); without it, add
 `--packages-skip libfreenect2 kinect2_registration kinect2_bridge` to `colcon build`. Both use the same workspace, since the home directory is shared.
 
@@ -95,6 +96,7 @@ What is still to test on the robot and what is still to port: [`docs/open_items.
 | Batteries (`ocean_battery_driver` on c2, `power_monitor` on c1) | ported, started from `pr2.launch.py`; all 4 IBPS and their diagnostics in Power System, `power_state` from the advanced estimator (D38); port 3 reports no batteries (as it would in ROS 1) |
 | Torso IMU (`microstrain_3dmgx2_imu`, `imu_monitor`, on c1) | ported from upstream's ROS 2 branch, made to behave as ROS 1 (names, single thread), started from `pr2.launch.py`; tested on the robot (rate, stamps, self test, calibrate), its yaw changes in the EKF (D42, D43) |
 | Computer monitors (`pr2_computer_monitor`, on c1 and c2) | ported, started from `pr2.launch.py`: NTP (ntpsec's `ntpdate`), CPU temperature and usage (`mpstat`, missing under ROS 1; load thresholds for 32 cores, D45), drive temperature (hwmon instead of hddtemp) and disk usage; Computers group in the diagnostics (D44). c2's clock follows internet servers instead of c1 (WARN, about 4 ms) |
+| Speaker (`sound_play` from our `audio_common` fork, on c2) | ported, started from `pr2.launch.py`: upstream's ROS 2 branch with ROS 1's main loop (stopping sounds and the diagnostics were broken); Devices / Sound in the diagnostics (D62). Plays on c2's speaker, tested at volume 0 only, not heard yet |
 | Wrist F/T sensor (left gripper) | ported (D48): ROS 1's `/etc/ros/noetic/ft.launch` converted to `pr2_ros2_control/config/ft.yaml` for the hardware node (`/ft/l_gripper_motor`); the cleaner is the C++ controller `l_wrist_ft` in the realtime loop (D50, in place of ROS 1's Python `wrist_ft_sensor_cleaner`): `/l_wrist_ft/wrench` (external wrench, ROS 1's `_zeroed`) and `wrench_unbiased` (`_clean`), services `tare`, `calibration_start` and `calibration_stop`, gravity from the joint positions; its parameters in `config/l_wrist_ft_params.yaml` of the checkout. Read at standstill on the robot, also through the controller (D50); tare and calibration not yet run on the robot |
 | Prosilica (c1) | ported, off by default (`prosilica:=true`); `prosilica.launch.py` and `pr2.launch.py` stream 2448x2050 at 2 Hz from the camera (D55) |
 | Forearm and stereo cameras (c2), their triggers, the projector and the synchronizer (c1) | ported, off by default (`forearm_cameras:=true`, `stereo_cameras:=true`); the forearm triggers run on the robot, but no WGE100 camera was found on c2's `eth1` (D56, D57); the rest is tested offline only (D58) |

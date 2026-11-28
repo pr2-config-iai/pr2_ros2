@@ -46,6 +46,7 @@
   <exec_depend>microstrain_3dmgx2_imu</exec_depend>
   <exec_depend>imu_monitor</exec_depend>
   <exec_depend>pr2_computer_monitor</exec_depend>
+  <exec_depend>sound_play</exec_depend>
   <exec_depend>prosilica_camera</exec_depend>
   <exec_depend>wge100_camera</exec_depend>
   <exec_depend>ethercat_trigger_controllers</exec_depend>
