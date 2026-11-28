@@ -1603,3 +1603,106 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
        near 0 when the gripper is moved slowly in free space.
     3. The l_gripper_motor diagnostics show no F/T errors.
 - **Refs:** robot_wrist_ft_tools `ros-jazzy-main`, pr2_ethercat_drivers (pr2_ros2_control).
+
+## D49: The F/T cleaner: the zeroed force fixed, its params.yaml in the source checkout
+
+- **Status:** accepted (2026-11-28). Changes two points of D48.
+- **Decision (the user's):**
+  - **The zeroed force is fixed.** Since `4404dd6`, ROS 1's `create_wrench()` subtracted m·c from
+    the force as well as using it as the lever arm for the torque (D48). With the robot's
+    `params.yaml` (m = 1.067 kg, c = [1.5, 2.6, −85.6] mm) that is m·c = [0.0016, 0.0027,
+    −0.0913] kg·m, which is not a hard-coded value. A 3-value argument is now only the lever
+    arm, so the zeroed force is the clean force minus m·a, as before `4404dd6`. The unit test
+    expects exactly zero. When comparing with ROS 1, `_zeroed` differs by −m·c in
+    `l_force_torque_link` (about 0.09 N in z); `_clean` and the torques are the same.
+  - **`params.yaml` lives in the source checkout.** `pr2.launch.py` passes `ft_cleaner` the
+    `config/params.yaml` in `src/robot_wrist_ft_tools/wrist_ft_sensor_cleaner/`. It finds the
+    checkout from where the package is installed (`<ws>/install/wrist_ft_sensor_cleaner` ->
+    `<ws>/src/...`). A recalibration (`/ft_cleaner/recalibration_stop`, `update_offset`) is
+    written there, shows in `git status` and is committed, as in ROS 1, where the file was in the
+    package and recalibrations were committed (`b35ca4d`). A rebuild does not touch it. If there
+    is no checkout, the installed copy is used, as before.
+- **Refs:** robot_wrist_ft_tools, pr2_ros2 (`pr2.launch.py`).
+
+## D50: The F/T cleaner as a C++ ros2_control controller, in the realtime loop
+
+- **Status:** accepted (2026-11-28). Replaces the Python `wrist_ft_sensor_cleaner` of D48 and the
+  launch side of D49.
+- **Context:** the robot test of D48 at standstill showed the port working. `_zeroed` read about
+  [1.2, 0.4, 1.0] N at rest, because the offset in `params.yaml` has drifted since its last
+  calibration; the workflow is a tare (`update_offset`) before use, as Boxy's CRAM code does. A
+  review of the ROS 1 node found, besides the m·c bias of D49:
+  - gravity came from TF at 100 Hz through a second node, so while the arm moved, the
+    compensation lagged the 1 kHz F/T by up to 10 ms plus the TF delay;
+  - "in motion" was the norm of all 45 joint velocities, so casters, head or the other arm could
+    block or trigger a measurement;
+  - a measurement, and the tare, was one 1 kHz sample;
+  - neither score showed whether the fit was determined. `score1` (cosine distance of
+    quaternions) counts q and −q, the same orientation, as far apart. `score2` is R² on the
+    fitted data, close to 1 almost always. With two orientations m·c is underdetermined (the cross
+    product has rank 2), and sklearn quietly returned a minimum-norm solution;
+  - the eight 1 kHz average and derivative topics cost about 75 % of a core. Nothing in
+    `~/workspace` subscribes to them.
+- **Decision (the user's, on the proposal):**
+  - `Pr2EthercatSystem` exports each `<sensor>` with `<param name="ft_sensor">` as six state
+    interfaces `force.x` .. `torque.z`: the newest sample of the cycle of ethercat_hardware's
+    force/torque sensor, as on `/ft/l_gripper_motor`. `pr2_ros2_control.xacro` declares
+    `l_wrist_ft` (`l_gripper_motor`). Without `config/ft.yaml` the interfaces stay NaN, with a
+    warning.
+  - A new controller `pr2_ros2_control/FtCleaner`, spawned as `l_wrist_ft` (the sensor's name) by `pr2.launch.py`
+    with the other controllers, after the calibration (the joint positions must be calibrated).
+    It claims no command interfaces. Every cycle it:
+    - takes the sensor's wrench and the positions of the chain `base_link` ->
+      `l_force_torque_link` (torso and the seven left arm joints);
+    - computes the gravity direction in the sensor frame with KDL from the robot description, in
+      the same cycle;
+    - publishes `/l_wrist_ft/wrench` (raw − offset − the load's weight: the external wrench, ROS 1's
+      `/ft/l_gripper_motor_zeroed`) and `/l_wrist_ft/wrench_unbiased` (raw − offset, ROS 1's
+      `_clean`) through realtime publishers, with ROS 1's
+      model, convention (`gravity_vector` [0, 0, 9.8] in `base_link`) and file format.
+  - Services (Trigger) as ROS 1's, renamed: `/l_wrist_ft/tare` (`/ft_cleaner/update_offset`),
+    `calibration_start` and `calibration_stop` (`recalibration_start`, `_stop`), with these changes:
+    - motion is the norm of the chain's joint velocities (> 0.2 rad/s, ROS 1's threshold);
+    - the tare averages `offset_samples` (100, 0.1 s) once the chain is still;
+    - a recalibration measurement averages `measurement_samples` (500) after
+      `time_till_record` (1 s) of stillness, one per still period, as ROS 1;
+    - the estimate (the ten-parameter least squares, Eigen SVD) is used only when it is
+      determined: rank 10 and condition ≤ `max_condition` (100). Each measurement logs the rank,
+      the condition and the residual in N and Nm instead of `score1` and `score2`;
+    - `calibration_stop` saves only a determined estimate. Otherwise it fails and restores the
+      previous parameters.
+  - The parameter file is `pr2_ros2_control/config/l_wrist_ft_params.yaml`, a copy of ROS 1's
+    `params.yaml`. `pr2.launch.py` passes the one in the source checkout (D49's reasoning: a tare
+    or recalibration lands in git, and a rebuild does not overwrite it), through a second
+    `--param-file` for the spawner. Without the checkout, the installed copy.
+  - New names, the user's choice: named after the sensor (`l_wrist_ft`, as in the URDF) instead
+    of its EtherCAT board, with the controller's namespace holding topics and services; `~/wrench`
+    for the result most users want, as ros2_control's `force_torque_sensor_broadcaster`. No PR2
+    code in `~/workspace` used the ROS 1 names (only Boxy's CRAM code, with Boxy's own topics).
+    The raw topic stays `/ft/l_gripper_motor` (the driver's, as in ROS 1).
+  - Dropped: `_clean_avg`, `_zeroed_avg`, all `_derivative` topics and `/ft_cleaner/status`. The
+    Python cleaner and `/acceleration` are no longer started. `robot_wrist_ft_tools` is removed
+    from `pr2_ros2.repos`; its `ros-jazzy-main` branch stays.
+- **Verified offline:**
+  - `test_ft_cleaner`: the estimate; that two orientations, or nearly the same ones, are refused;
+    the exact zeroing; the tare; the file (ROS 1's format, saved exactly); the chain of the PR2
+    description.
+  - `test_ft_cleaner_controller`: with fake interfaces, the tare removes a drifted offset of
+    1.3 N and saves it. Four poses recover a load exactly. An undetermined recalibration leaves the
+    file unchanged.
+  - On the running robot, read-only: the KDL gravity for the robot's current joint positions
+    equals the Python node's TF-based `/acceleration` to 1e-6.
+- **On the robot, at standstill** (with the earlier names `ft_cleaner`, `/ft/l_gripper_motor_clean`
+  and `_zeroed`): the sensor interfaces and the controller came up, the parameter file was read
+  from the source checkout, all three topics ran at 1000 Hz with the same 0.02 N noise as the raw
+  topic, and the zeroed wrench at rest was [1.19, 0.39, 0.78] N, the raw reading having drifted by
+  0.16 N in z since the D48 run. Not yet run: the tare, the calibration, the new names.
+- **To test on the robot** (after a rebuild and restart):
+  1. The hardware log shows "Sensor 'l_wrist_ft': force/torque sensor l_gripper_motor", and the
+     `l_wrist_ft` spawner succeeds. `/l_wrist_ft/wrench` and `wrench_unbiased` run at 1 kHz.
+  2. At rest, `wrench` reads about [1.2, 0.4, 0.8] N as before. After
+     `ros2 service call /l_wrist_ft/tare std_srvs/srv/Trigger` it reads about 0, and
+     `config/l_wrist_ft_params.yaml` shows the new offset in `git diff`.
+  3. Once the arm may move: `wrench` stays near 0 in other poses, and a calibration in at least
+     three clearly different orientations.
+- **Refs:** pr2_ethercat_drivers (pr2_ros2_control), pr2_ros2 (`pr2.launch.py`).

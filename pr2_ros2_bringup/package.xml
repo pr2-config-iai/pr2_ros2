@@ -46,7 +46,8 @@
   <exec_depend>microstrain_3dmgx2_imu</exec_depend>
   <exec_depend>imu_monitor</exec_depend>
   <exec_depend>pr2_computer_monitor</exec_depend>
-  <exec_depend>wrist_ft_sensor_cleaner</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

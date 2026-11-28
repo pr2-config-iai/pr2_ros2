@@ -1,6 +1,6 @@
 # Open items of the ROS 2 port
 
-Collected from [`decisions.md`](decisions.md) (D1 to D48) and the comparison with what ROS 1's
+Collected from [`decisions.md`](decisions.md) (D1 to D50) and the comparison with what ROS 1's
 `robot.launch`, `pr2.launch` and `pr2-c2.launch` (pr2_fixes) start. Strike an item when it is
 done and note where (a D entry or a commit). Open development work that ROS 1 never had (velocity
 feedforward, tuning) is not listed here; it is in D28, D30 and D31.
@@ -34,9 +34,9 @@ Ported and tested offline or only partly on the robot.
    - port 3's IBPS reports no batteries: check whether the pack is missing or disconnected.
 7. **Tilt Hokuyo driver (D35).** `tilt_laser:=true` has not been run. Only the base laser was
    verified.
-8. **Wrist F/T sensor (D48).** Tested offline only. The checklist is at the end of D48:
-   `/ft/l_gripper_motor` at 1 kHz with ROS 1's values, `/acceleration` and `_zeroed` while
-   moving the arm, no F/T errors in the diagnostics.
+8. **Wrist F/T sensor (D48, D50).** The driver was read at standstill (D48). The `l_wrist_ft`
+   controller (D50) has not run on the robot yet; the checklist is at the end of D50: the tare at
+   rest, then `/l_wrist_ft/wrench` in other poses and a recalibration once the arm may move.
 
 ## To port
 

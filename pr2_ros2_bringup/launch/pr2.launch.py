@@ -19,7 +19,7 @@
   r_arm_velocity_controller, l_arm_velocity_controller, torso_velocity_controller,
   head_velocity_controller (velocity references on /<name>/reference; zero velocity until the
   first one and again 0.2 s after the last one, D40),
-  base_controller, base_odometry, r_gripper_controller, l_gripper_controller.
+  base_controller, base_odometry, r_gripper_controller, l_gripper_controller, l_wrist_ft.
 - grippers.launch.py: the gripper action servers.
 - teleop.launch.py: the joystick (DS4 on /dev/input/js0): base and grippers.
 - The torso IMU (microstrain_3dmgx2_imu's imu_node, /torso_lift_imu/data) and imu_monitor, with
@@ -32,9 +32,12 @@
   kinect the head Kinect (D37), with batteries the battery servers (D38), and with
   computer_monitor c2's computer monitors.
 - computer_monitor.launch.py: c1's NTP, CPU and disk monitors (pr2_computer_monitor, D44).
-- The left wrist F/T sensor (D48): pr2_control.launch.py gives the hardware node ROS 1's ft.launch
-  parameters (/ft/l_gripper_motor); wrist_ft_sensor_cleaner's ft_cleaner_pr2.launch.py, as ROS 1's
-  robot.launch, publishes /ft/l_gripper_motor_clean, _zeroed and their averages and derivatives.
+- The left wrist F/T sensor: pr2_control.launch.py gives the hardware node ROS 1's ft.launch
+  parameters (raw on /ft/l_gripper_motor, D48); the l_wrist_ft controller (D50, in place of ROS 1's
+  wrist_ft_sensor_cleaner) publishes /l_wrist_ft/wrench (the external wrench) and wrench_unbiased
+  and offers the tare (/l_wrist_ft/tare) and the calibration. Its offset, mass and centre of mass
+  are in pr2_ros2_control's config/l_wrist_ft_params.yaml of the source checkout, which a tare or a
+  recalibration rewrites: commit it afterwards. Without the checkout, the installed copy.
 
 Once every spawner has finished, a "PR2 is ready" line says so, or names the controllers that
 did not start.
@@ -51,6 +54,11 @@ did not start.
     ros2 launch pr2_ros2_bringup pr2.launch.py hokuyos:=false localization:=false kinect:=false batteries:=false \\
         computer_monitor:=false
 """
+import os
+import tempfile
+
+import yaml
+from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, LogInfo, RegisterEventHandler
 from launch.event_handlers import OnProcessExit
@@ -68,7 +76,21 @@ COMMANDED_JOINTS = BASE_JOINTS + ARM_JOINTS + ['torso_lift_joint', 'head_pan_joi
                                                'laser_tilt_mount_joint', 'r_gripper_joint', 'l_gripper_joint']
 CONTROLLERS = ['r_arm_velocity_controller', 'l_arm_velocity_controller', 'torso_velocity_controller',
                'head_velocity_controller', 'base_controller', 'base_odometry',
-               'r_gripper_controller', 'l_gripper_controller']
+               'r_gripper_controller', 'l_gripper_controller', 'l_wrist_ft']
+
+
+def l_wrist_ft_param_file():
+    """A parameter file with l_wrist_ft's params_file (D50): config/l_wrist_ft_params.yaml of
+    pr2_ros2_control in the source checkout of the workspace it is installed from
+    (<ws>/install/pr2_ros2_control -> <ws>/src/pr2_ethercat_drivers/pr2_ros2_control), so that a tare
+    or recalibration lands in git and a rebuild does not overwrite it; else the installed copy."""
+    workspace = os.path.dirname(os.path.dirname(get_package_prefix('pr2_ros2_control')))
+    path = os.path.join(workspace, 'src', 'pr2_ethercat_drivers', 'pr2_ros2_control', 'config', 'l_wrist_ft_params.yaml')
+    if not os.path.isfile(path):
+        path = os.path.join(get_package_share_directory('pr2_ros2_control'), 'config', 'l_wrist_ft_params.yaml')
+    with tempfile.NamedTemporaryFile('w', prefix='l_wrist_ft_', suffix='.yaml', delete=False) as f:
+        yaml.safe_dump({'l_wrist_ft': {'ros__parameters': {'params_file': path}}}, f)
+        return f.name
 
 
 def launch_file(package, name):
@@ -104,7 +126,8 @@ def generate_launch_description():
             package='controller_manager',
             executable='spawner',
             name=f'spawner_{name}',
-            arguments=[name, '--controller-manager', '/controller_manager', '--param-file', controllers_yaml],
+            arguments=[name, '--controller-manager', '/controller_manager', '--param-file', controllers_yaml,
+                       *(['--param-file', l_wrist_ft_param_file()] if name == 'l_wrist_ft' else [])],
             output='screen')
         for name in CONTROLLERS
     ]
@@ -150,8 +173,6 @@ def generate_launch_description():
                               description='Start the battery servers on c2 (pr2b)'),
         DeclareLaunchArgument('computer_monitor', default_value='true',
                               description='Start the NTP, CPU and disk monitors on c1 and c2 (pr2b)'),
-        DeclareLaunchArgument('ft_cleaner', default_value='true',
-                              description='Start the wrist F/T sensor cleaner (ft_cleaner, gravity_publisher)'),
         IncludeLaunchDescription(launch_file('pr2_ros2_bringup', 'power_board.launch.py')),
         # The battery history of the advanced estimator: ROS 1's /var/ros/power_monitor/power.log on
         # the host (c1's container sees the host's /var/ros under /run/host).
@@ -169,8 +190,6 @@ def generate_launch_description():
                 'commanded_joints': LaunchConfiguration('commanded_joints'),
                 'max_effort_fraction': LaunchConfiguration('max_effort_fraction'),
             }.items()),
-        IncludeLaunchDescription(launch_file('wrist_ft_sensor_cleaner', 'ft_cleaner_pr2.launch.py'),
-                                 condition=IfCondition(LaunchConfiguration('ft_cleaner'))),
         Node(package='pr2_ros2_bringup', executable='calibrate_pr2.py', name='calibrate_pr2', output='screen',
              condition=IfCondition(calibrate)),
         wait_for_calibrated,
