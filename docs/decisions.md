@@ -1407,3 +1407,126 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   machines, old scripts) gets nothing and must use `/pr2_ethercat/motors_halted`. Should it turn
   up, the relay can be added to `pr2.launch.py` (`topic_tools relay`, Jazzy); note that a plain
   relay does not keep the topic's transient_local QoS.
+
+## D47: The calibration: ROS 1's controllers as ros2_control controllers, calibrate_pr2.py on the controller manager
+
+- **Status:** accepted (2026-11-28); ported and tested offline (simulated joints, mock hardware),
+  not yet run on the robot.
+- **Context:** pr2_ros2_control used the zero offsets that ROS 1's calibration left on the motor
+  boards; after a power cycle (the boards keep them in RAM) ROS 1 had to calibrate first. ROS 1's
+  calibration is `pr2_calibration_controllers` (realtime controllers that drive each joint to its
+  optical switch, set the actuator's zero offset and mark the joint calibrated) sequenced by
+  `pr2_bringup`'s `calibrate_pr2.py`, with `robot_mechanism_controllers/JointPositionController`
+  holding the arms and the torso; the default controllers waited for it
+  (`spawner --wait-for=calibrated`).
+- **Decision (the user's choices: ros2_control controllers, wait for the calibration, port the
+  wrist as is):**
+  - `pr2_ros2_control` exports what the controllers touched in ROS 1's mechanism model: per
+    actuated joint a `calibrated` command interface (sets `JointState::calibrated_` for the joints
+    of its transmission; while claimed the joint gets effort although uncalibrated, as in ROS 1),
+    and per calibrated actuator (24) a `<gpio>` with the states `actuator_position`,
+    `calibration_reading`, `calibration_rising_edge`, `calibration_falling_edge`, `zero_offset`
+    and the command `zero_offset` (applied in `write()`, stored on the board like ROS 1's). Both
+    commands only for `commanded_joints` (D20). `joint_state_broadcaster` also publishes the joints'
+    `calibrated` states (`/dynamic_joint_states` only).
+  - `pr2_calibration_controllers`: Joint, Wrist, Gripper and CasterCalibrationController as
+    ros2_control controllers with ROS 1's state machines (line by line), parameters, `~/is_calibrated`
+    service and `~/calibrated` topic. Their velocity loops are `robot_mechanism_controllers`'
+    JointVelocityController with Noetic's Pid (`ros1_pid.h`, moved there from
+    `pr2_mechanism_controllers`), embedded as in ROS 1. The wrist's transmission math is
+    WristTransmission's, read from the robot description (a test checks it against
+    `pr2_mechanism_model`). FakeCalibrationController is not built.
+  - `robot_mechanism_controllers/JointPositionController` ported for the hold controllers.
+  - `pr2_ros2_control/config/calibration_controllers.yaml`: ROS 1's
+    `pr2_calibration_controllers.yaml` and `pr2_joint_position_controllers.yaml` (IAI), anchors
+    expanded, values unchanged (checked by a round trip; every interface, transmission and
+    calibration edge they need checked against the generated robot description).
+  - `pr2_ros2_bringup/scripts/calibrate_pr2.py`: ROS 1's script (sequence, hold positions, flags,
+    `calibrated`, `calibration_status`, diagnostics, "on hold" while the motors are halted) on the
+    controller manager's services.
+  - `pr2.launch.py` (`calibrate:=true` by default) starts it and starts the default controllers'
+    spawners when `wait_for_calibrated.py` has seen true on `/calibrated`. `laser_tilt_mount_joint`
+    joins `COMMANDED_JOINTS` (for `cal_laser_tilt`). `calibrate:=false` keeps the previous
+    behaviour (spawners at once; uncalibrated joints' controllers do not start).
+- **Deviations from ROS 1:**
+  - "Already calibrated": ROS 1's controllers decided at load (non-zero zero offset, unless the
+    `force_calibration` parameter) and `is_calibrated` reported it before the start. A ros2_control
+    controller cannot read interfaces before it is active, so `calibrate_pr2.py` reads the joints'
+    `calibrated` states (set by pr2_ros2_control from the same offsets) until it starts a group,
+    and `--force_calibration` makes that false. The controllers always calibrate when started (as
+    ROS 1's did once started, since `starting()` reset them). ROS 1's wrist checked `actuator_l`
+    twice; here both wrist joints must be calibrated.
+  - After "hit the falling edge instead of the rising edge" (joint, caster) ROS 1 slept 1 s inside
+    the realtime loop, stalling all controllers and the EtherCAT cycle; the port waits 1 s of
+    update time with zero effort, then begins again (tested).
+  - Controller names without ROS 1's `calibration_controllers/calibrate/` and `.../hold/`
+    namespaces (`cal_<joint>`, `<joint>_position_controller`); one parameter file instead of two
+    (the script still takes files as arguments).
+  - Uninitialized ROS 1 members start at 0 (`countdown_`, the wrist's previous actuator positions).
+  - The hold command is published once the controller's subscription has matched (ROS 1 latched
+    it); cleanup is explicit in the order of ROS 1's destructors; groups that were never started
+    are not stopped. The embedded velocity controllers publish no `~/state`.
+- **The wrist roll "off by 90°" (the user's report from ROS 1):** found in the code, unchanged in
+  the port on purpose (the user's choice: measure first). The roll's optical flag covers an arc
+  of the turn; the calibration wants its rising edge (entering the flag moving positive). An
+  error of exactly the flag's angular width happens when the other edge is latched as the
+  "rising" one. Two paths in `WristCalibrationController` allow that:
+  - (a) `MOVING_ROLL_TO_LOW` → `MOVING_ROLL` has no debounce: starting inside the flag, the roll
+    leaves it through the falling edge, and a single cycle of "high" right after (switch noise at
+    the edge) is taken as the rising edge, which the firmware has just latched there.
+    JointCalibrationController debounces this transition for 200 cycles, the wrist flex for 1000.
+  - (b) No direction check: if the roll turns backwards across the falling edge during
+    `MOVING_ROLL`, that edge is taken. JointCalibrationController detects this and starts again.
+  - What makes (b) likelier: the embedded velocity controllers come from `init(robot, n)`, whose
+    first update integrates over the time since the epoch (ROS 1 `last_time_` 0): any non-zero
+    first velocity sample puts the i term at its clamp (wrist: ±2 Nm), where it stays (about 10^7 s
+    to unwind). Both wrist loops run from the start, so the roll is pushed with up to 2 Nm against
+    P = 3 throughout, also while the flex calibrates.
+  - The simulation test (`pr2_calibration_controllers/test/test_wrist_calibration.cpp`, IAI left
+    wrist, 90° flag) reproduces both: clean starts inside and outside the flag calibrate exactly;
+    a one-cycle flicker (a), or a push back across the falling edge (b), each leave the roll off by
+    the flag's width, to within 0.1° (one cycle of motion).
+  - Ruled out: the l_wrist roll `offset` of 85° (constant, applied the same in calibration and use;
+    the simulation includes it), the velocity hack (only JointGroupVelocityController), ROS 1's
+    double `actuator_l` check (it skips calibration, it cannot shift it).
+  - Not determined from the code: the flag's width. If it is 90°, (a) or (b) explain the reports.
+    Measurement: motors halted (run-stop), ROS 2 read-only (`pr2.launch.py commanding_enabled:=false
+    start_controllers:=false calibrate:=false`), turn the wrist roll slowly by hand in the positive
+    direction through the flag and read the `?_wrist_r_motor` diagnostics: "Calibration reading"
+    and "Last calibration rising edge" / "Last calibration falling edge" (encoder counts). Width
+    (roll rad) = |rising − falling| × 2π / (encoder pulses per revolution × 60.1714) (the roll moves
+    `wrist_r_motor` 60.17 motor rad per rad). Also note whether the reading flickers at the edges.
+  - The fix to add after the measurement (not done): a debounce on `MOVING_ROLL_TO_LOW` like
+    JointCalibrationController's, and a direction check in `MOVING_ROLL` (calibrate again when the
+    roll moved backwards since leaving the flag).
+- **Consequences:** after a power cycle `pr2.launch.py` moves the robot through ROS 1's
+  calibration before starting the controllers (torso up to 0.25 m, arms one joint group at a time,
+  grippers, head, laser tilt, casters); with offsets on the boards it skips everything. It needs
+  the run-stop released ("Calibration on hold" otherwise), and the IMU (`imu:=true`) when the torso
+  is uncalibrated: ROS 1's script waits for `torso_lift_imu/calibrate` without timeout.
+  `ros2 run pr2_ros2_bringup calibrate_pr2.py --recalibrate` stops the active controllers,
+  recalibrates and starts them again (ROS 1's `pr2_recalibrate.launch`).
+- **Tests:** `robot_mechanism_controllers` (Noetic Pid, the epoch first update),
+  `pr2_calibration_controllers` (transmission math against `pr2_mechanism_model`; the wrist and
+  joint controllers through real ros2_control interfaces against simulated joints, switches and
+  latched edges). Against a controller manager with `mock_components/GenericSystem` on the
+  generated robot description: all 22 calibration controllers load and configure from the
+  installed parameter file; all calibrated → nothing started, `/calibrated` true,
+  `wait_for_calibrated.py` exits 0, everything unloaded; `--force_calibration` → IMU calibration
+  called, `cal_torso_lift` activated, "Calibration stuck" after 30 s (the mock does not move),
+  Ctrl-C deactivates and unloads; the torso hold controller activates at the current position,
+  takes 0.25 and unloads. Not tested: anything on the robot (motion, switches, offsets written to
+  the boards, timing of the sequence).
+- **To test on the running robot (open):**
+  1. Relaunch with offsets on the boards (no power cycle): nothing moves, the hardware log reports
+     every calibrated transmission with no "Not calibrated" warning, `/calibrated` is true and the
+     controllers start. Calibration has to happen once per power cycle, not on every launch.
+  2. After a power cycle (boards without offsets): the full sequence with the run-stop released and
+     `imu:=true`, supervised (torso, arms group by group, grippers, head, laser tilt, casters);
+     the offsets are written to the boards (diagnostics "Calibration Offset") and step 1 holds
+     afterwards.
+  3. An interrupted calibration (Ctrl-C mid-sequence): the next launch calibrates only the joints
+     still without an offset.
+  4. `calibrate_pr2.py --recalibrate` while the controllers run: they stop, the joints recalibrate,
+     and the controllers start again.
+  5. The wrist roll flag measurement above, then the fix.

@@ -9,8 +9,13 @@
   robot_state_publisher and joint_state_broadcaster. Here with commanding enabled for every joint
   that has a controller, at max_effort_fraction 1.0 (D34; the controllers' own clamps limit the
   arms, torso and head as tested).
+- calibrate_pr2.py (D47): ROS 1's calibration sequence (torso, arms, grippers, head and laser
+  tilt, casters) for the joints the motor boards have no zero offset for, i.e. after a power cycle;
+  nothing moves when every joint is calibrated already. calibrate:=false leaves it out (the
+  uncalibrated joints' controllers then do not start).
 - The controllers, each with its own spawner (a spawner stops at its first failure, so one
-  uncalibrated joint does not keep the others from starting):
+  uncalibrated joint does not keep the others from starting), started once calibrate_pr2.py has
+  published true on /calibrated, as ROS 1's `spawner --wait-for=calibrated`:
   r_arm_velocity_controller, l_arm_velocity_controller, torso_velocity_controller,
   head_velocity_controller (velocity references on /<name>/reference; zero velocity until the
   first one and again 0.2 s after the last one, D40),
@@ -33,10 +38,12 @@ did not start.
 
     ros2 launch pr2_ros2_bringup pr2.launch.py
     # one group only, e.g. for velocity_step_test.py:
-    ros2 launch pr2_ros2_bringup pr2.launch.py start_controllers:=false teleop:=false \\
+    ros2 launch pr2_ros2_bringup pr2.launch.py start_controllers:=false teleop:=false calibrate:=false \\
         commanded_joints:=head_pan_joint,head_tilt_joint max_effort_fraction:=0.6
     # read-only:
-    ros2 launch pr2_ros2_bringup pr2.launch.py commanding_enabled:=false start_controllers:=false
+    ros2 launch pr2_ros2_bringup pr2.launch.py commanding_enabled:=false start_controllers:=false calibrate:=false
+    # recalibrate while running (stops the active controllers and starts them again afterwards):
+    ros2 run pr2_ros2_bringup calibrate_pr2.py --recalibrate
     # without c2 (then c2.launch.py can be started there by hand):
     ros2 launch pr2_ros2_bringup pr2.launch.py hokuyos:=false localization:=false kinect:=false batteries:=false \\
         computer_monitor:=false
@@ -52,9 +59,10 @@ from launch_ros.substitutions import FindPackagePrefix, FindPackageShare
 BASE_JOINTS = [f'{c}_caster_{j}_joint' for c in ['bl', 'br', 'fl', 'fr'] for j in ['l_wheel', 'r_wheel', 'rotation']]
 ARM_JOINTS = [f'{s}_{j}_joint' for s in ['r', 'l'] for j in ['shoulder_pan', 'shoulder_lift', 'upper_arm_roll',
                                                              'elbow_flex', 'forearm_roll', 'wrist_flex', 'wrist_roll']]
-# Every joint one of the controllers below commands (all actuated joints but laser_tilt_mount_joint).
+# Every joint one of the controllers below or a calibration controller commands: all actuated joints
+# (laser_tilt_mount_joint only for its calibration, cal_laser_tilt).
 COMMANDED_JOINTS = BASE_JOINTS + ARM_JOINTS + ['torso_lift_joint', 'head_pan_joint', 'head_tilt_joint',
-                                               'r_gripper_joint', 'l_gripper_joint']
+                                               'laser_tilt_mount_joint', 'r_gripper_joint', 'l_gripper_joint']
 CONTROLLERS = ['r_arm_velocity_controller', 'l_arm_velocity_controller', 'torso_velocity_controller',
                'head_velocity_controller', 'base_controller', 'base_odometry',
                'r_gripper_controller', 'l_gripper_controller']
@@ -87,16 +95,30 @@ def ready_message(spawners):
 def generate_launch_description():
     controllers_yaml = PathJoinSubstitution([FindPackageShare('pr2_ros2_control'), 'config', 'controllers.yaml'])
     start_controllers = IfCondition(LaunchConfiguration('start_controllers'))
+    calibrate = LaunchConfiguration('calibrate')
     spawners = [
         Node(
             package='controller_manager',
             executable='spawner',
             name=f'spawner_{name}',
             arguments=[name, '--controller-manager', '/controller_manager', '--param-file', controllers_yaml],
-            condition=start_controllers,
             output='screen')
         for name in CONTROLLERS
     ]
+    # ROS 1: spawner --wait-for=calibrated. With calibrate:=false it exits at once.
+    wait_for_calibrated = ExecuteProcess(
+        name='wait_for_calibrated',
+        cmd=[PathJoinSubstitution([FindPackagePrefix('pr2_ros2_bringup'), 'lib', 'pr2_ros2_bringup',
+                                   'wait_for_calibrated.py']),
+             PythonExpression(["'--calibrate' if '", calibrate, "'.lower() == 'true' else '--no-wait'"])],
+        condition=start_controllers,
+        output='screen')
+
+    def start_spawners(event, context):
+        if event.returncode != 0:
+            return LogInfo(msg='Not starting the controllers: no calibration.')
+        return [*ready_message(spawners), *spawners]
+
     return LaunchDescription([
         DeclareLaunchArgument('commanding_enabled', default_value='true',
                               description='Accept effort commands (otherwise read-only, motors halted)'),
@@ -106,6 +128,9 @@ def generate_launch_description():
                               description='Extra limit on commanded efforts, as a fraction of the URDF limit'),
         DeclareLaunchArgument('start_controllers', default_value='true',
                               description='Spawn the arm, torso, head, base and gripper controllers'),
+        DeclareLaunchArgument('calibrate', default_value='true',
+                              description='Calibrate the joints that are not calibrated (calibrate_pr2.py) '
+                                          'before starting the controllers'),
         DeclareLaunchArgument('teleop', default_value='true',
                               description='Start the joystick teleop (base and grippers)'),
         DeclareLaunchArgument('hokuyos', default_value='true',
@@ -139,8 +164,10 @@ def generate_launch_description():
                 'commanded_joints': LaunchConfiguration('commanded_joints'),
                 'max_effort_fraction': LaunchConfiguration('max_effort_fraction'),
             }.items()),
-        *spawners,
-        *ready_message(spawners),
+        Node(package='pr2_ros2_bringup', executable='calibrate_pr2.py', name='calibrate_pr2', output='screen',
+             condition=IfCondition(calibrate)),
+        wait_for_calibrated,
+        RegisterEventHandler(OnProcessExit(target_action=wait_for_calibrated, on_exit=start_spawners)),
         IncludeLaunchDescription(launch_file('pr2_ros2_bringup', 'grippers.launch.py'), condition=start_controllers),
         IncludeLaunchDescription(launch_file('pr2_ros2_bringup', 'teleop.launch.py'),
                                  condition=IfCondition(LaunchConfiguration('teleop'))),

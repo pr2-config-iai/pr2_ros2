@@ -20,6 +20,15 @@
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>diagnostic_aggregator</exec_depend>
   <exec_depend>pr2_controllers_msgs</exec_depend>
+  <exec_depend>control_msgs</exec_depend>
+  <exec_depend>controller_manager</exec_depend>
+  <exec_depend>controller_manager_msgs</exec_depend>
+  <exec_depend>diagnostic_msgs</exec_depend>
+  <exec_depend>pr2_calibration_controllers</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>robot_mechanism_controllers</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>std_srvs</exec_depend>
   <exec_depend>pr2_dashboard_aggregator</exec_depend>
   <exec_depend>pr2_gripper_action</exec_depend>
   <exec_depend>pr2_power_board</exec_depend>
