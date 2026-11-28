@@ -21,7 +21,7 @@
   first one and again 0.2 s after the last one, D40),
   base_controller, base_odometry, r_gripper_controller, l_gripper_controller, l_wrist_ft.
 - grippers.launch.py: the gripper action servers.
-- teleop.launch.py: the joystick (DS4 on /dev/input/js0): base and grippers.
+- teleop.launch.py: the joystick (DS4 on /dev/input/js0): base, torso, head and grippers.
 - The torso IMU (microstrain_3dmgx2_imu's imu_node, /torso_lift_imu/data) and imu_monitor, with
   ROS 1's parameters (D42).
 - robot_localization's ekf_node in place of ROS 1's robot_pose_ekf: TF odom_combined ->
@@ -186,7 +186,7 @@ def generate_launch_description():
                               description='Calibrate the joints that are not calibrated (calibrate_pr2.py) '
                                           'before starting the controllers'),
         DeclareLaunchArgument('teleop', default_value='true',
-                              description='Start the joystick teleop (base and grippers)'),
+                              description='Start the joystick teleop (base, torso, head and grippers)'),
         DeclareLaunchArgument('hokuyos', default_value='true',
                               description='Start hokuyos.launch.py on c2 (pr2b) over ssh'),
         DeclareLaunchArgument('tilt_laser', default_value='false',

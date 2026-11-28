@@ -1,6 +1,6 @@
 # Open items of the ROS 2 port
 
-Collected from [`decisions.md`](decisions.md) (D1 to D60) and the comparison with what ROS 1's
+Collected from [`decisions.md`](decisions.md) (D1 to D61) and the comparison with what ROS 1's
 `robot.launch`, `pr2.launch` and `pr2-c2.launch` (pr2_fixes) start. Strike an item when it is
 done and note where (a D entry or a commit). Open development work that ROS 1 never had (velocity
 feedforward, tuning) is not listed here; it is in D28, D30 and D31.
@@ -93,6 +93,20 @@ Ported and tested offline or only partly on the robot.
       CRC means that the motor runs without the heating model, perhaps because of the `-p` bug (D60).
     - Keep the dump somewhere safe, also off the robot.
     - Start the driver afterwards and check that it comes up as before, without recalibrating.
+14. **Joystick head and torso (D61).** Tested offline only, against a simulated robot. With the e-stop
+    within reach:
+    - Stop other senders of head and torso references (e.g. Giskard) first: nothing decides between
+      them and the joystick.
+    - Head (L1 + L2 + right stick), small deflections first: compare the directions with ROS 1 (same
+      axes and signs), check that the base stays still and that the head stops and holds on release
+      of L2 and of L1.
+    - Torso (L1 + button 2 up, button 1 down): direction, and stop on release.
+    - Then the head at full deflection (0.3 rad/s, D31 tested steps of 0.2): start, and release L1
+      while it moves, for pan and tilt. If it jerks or overshoots, add an acceleration limit to the
+      teleop.
+    - The slowdown at the limits: pan ±2.7 rad, tilt -0.34 and 1.27 rad, torso 0.013 and 0.3 m. The
+      efforts on `controller_state` must not run up to the controllers' clamps there.
+    - After an e-stop release the head tilt is beyond its limit (D34): it must still move back in.
 
 ## To port
 
@@ -103,10 +117,8 @@ What ROS 1 ran on the robot that ROS 2 does not have yet. ROS 1's trajectory con
 1. **`laser_tilt_controller` (D35, D39).** A `LaserScannerTrajController` from
    `pr2_default_controllers`. Nothing at IAI commanded it under ROS 1. Its joint is now commanded
    and calibrated (D47).
-2. **Joystick torso and head (D32).** IAI's DS4 teleop moved the torso with buttons 2 (up) and
-   1 (down), and the head while button 6 was held. Both went through `torso_controller` and
-   `head_traj_controller`, which are not ported (D39). The ROS 2 teleop only holds the base at 0
-   while button 6 is held. Under velocity control both need a new design.
+2. ~~**Joystick torso and head (D32).**~~ Ported in D61, as velocity references; the robot test is
+   item 14 above.
 3. **`sound_play`** (on c2 in ROS 1).
 4. **`runtime_logger`.** ROS 1 recorded `/diagnostics` and `/motor_trace/*` to `/hwlog`.
 5. **Tools:**

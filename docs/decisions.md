@@ -792,7 +792,7 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
     measured 47 to 47.5 cm (1 to 2 % more in the odometry, as ROS 1 with the same
     `wheel_radius_multiplier` 1.0). Driving with the joystick feels like ROS 1.
 - **Known limits / next:** no mux on `/base_controller/command` (ROS 1 had one between teleop
-  and navigation; not ported, D53); the head mode only holds the base, there is no head control from the joystick;
+  and navigation; not ported, D53); the head mode only holds the base, there is no head control from the joystick (added in D61);
   decide later whether the casters go back to ROS 1's start behaviour; watch the 1 to 2 %
   odometry offset.
 
@@ -1960,3 +1960,58 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   when the lock is held (tested with an interface that does not exist). **Not run on the robot: no
   EEPROM has been read with it yet.**
 - **Refs:** pr2_ethercat_drivers (ethercat_hardware: `motorconf_read`).
+
+## D61: Joystick head and torso as velocity references
+
+- **Status:** accepted (2026-11-28), not tested on the robot yet. Closes the head control open item
+  of D32.
+- **Context:** IAI's `pr2_teleop_joy_ds4.launch` also moved the head and the torso with `teleop_pr2`.
+  Both were sent as short trajectories (a position ahead of the current one, plus its velocity) to
+  `head_traj_controller` and `torso_controller`, which are not ported (D39). The joints are now
+  under velocity control (D31, D40).
+- **Decision:** `pr2_teleop_base.py` also sends velocity references (`control_msgs/MultiDOFCommand`,
+  20 Hz) to `/head_velocity_controller/reference` and `/torso_velocity_controller/reference`. It is
+  one node, as in ROS 1, because the head button also stops the base and all parts share the deadman,
+  the repeated stamp check and the joystick timeout (D32).
+  - **As ROS 1:** IAI's buttons, axes, signs and speeds.
+    - Head: L1 and L2, with pan on axis 3 (0.3 rad/s) and tilt on axis 4 (-0.3 rad/s). The base is
+      held at 0.
+    - Torso: L1 and button 2 (up) or 1 (down), at 0.01 m/s, also while driving or moving the head.
+      Both buttons together mean 0. The run button changes neither.
+  - **When it sends:** only while L2 (head) or a torso button is held with L1, then one zero, then
+    nothing. ROS 1 sent the torso a command the whole time L1 was held. Here that would set another
+    sender's torso references to 0 while driving, and it is not needed to hold the torso: without
+    references the controllers hold at zero velocity. If the node dies, `command_timeout` (0.2 s)
+    stops the joints (D40).
+  - **Position limits:** ROS 1 limited the commanded positions. Here the velocity towards a limit is
+    at most `limit_gain` (2 1/s) times the distance to it. At 0.3 rad/s the head slows down over the
+    last 0.15 rad, and the torso over its last 5 mm. At or beyond a limit the velocity towards it is
+    0, the joint is not pushed back, and moving away is always allowed (after a release the head
+    tilt is at about 1.31 rad, D34).
+  - **Limit values:** pan ±2.7 rad and the torso's upper limit of 0.3 m are ROS 1's. Two are not,
+    because ROS 1's are beyond the URDF's soft limits: tilt is -0.34 to 1.27 rad (ROS 1 -0.4 to 1.4,
+    soft limits -0.371 to 1.296, range tested in D31), and the torso's lower limit is 0.013 m (ROS 1 0,
+    soft limit 0.0115). At a soft limit the safety code limits the effort, which the velocity
+    controller does not know: its integral would wind up to the clamp and stay there.
+  - **Positions** come from `/joint_states`. A joint whose position is missing, NaN or older than
+    0.2 s gets 0, with a warning. The hardware gives uncalibrated joints no effort, so wrong
+    positions cannot move them.
+- **Tested offline:** `teleop.launch.py` on a ROS domain of its own without a joystick, against a
+  simulated robot (it integrates the references with the 0.2 s timeout and publishes
+  `/joint_states` at 100 Hz). Covered, all as intended:
+  - the button combinations above (but not the run button with the head or torso), the base's walk
+    and run speeds and the gripper open button;
+  - the single zero on release of L1, L2 and the torso button;
+  - all six limits, approached in closed loop: at most 0.03 mrad (head) short of the limit and never
+    past it; and a tilt beyond its limit;
+  - `/joint_states` stopping and coming back, a NaN position, a silent joystick (zero after about
+    0.5 s) and repeated stamps.
+
+  The simulation has no friction, gravity or controller dynamics. Those need the robot test
+  (open_items.md).
+- **Known limits:** nothing decides between the joystick and another sender of head or torso
+  references, such as Giskard. While both send, the controller uses whichever reference came last,
+  so stop the other one before moving these joints with the joystick (as D53 for the base). There
+  is no acceleration limit: a button press or release is a velocity step, at most 0.01 m/s for the
+  torso (as tested in D31) and 0.3 rad/s for the head (D31 tested steps of 0.2 rad/s).
+- **Refs:** pr2_ros2 (`pr2_teleop_base.py`, `teleop.launch.py`).
