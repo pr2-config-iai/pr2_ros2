@@ -101,7 +101,7 @@ What is still to test on the robot and what is still to port: [`docs/open_items.
 | Prosilica (c1) | ported, off by default (`prosilica:=true`); `prosilica.launch.py` and `pr2.launch.py` stream 2448x2050 at 2 Hz from the camera (D55) |
 | Forearm and stereo cameras (c2), their triggers, the projector and the synchronizer (c1) | ported, off by default (`forearm_cameras:=true`, `stereo_cameras:=true`); the forearm triggers run on the robot, but no WGE100 camera was found on c2's `eth1` (D56, D57); the rest is tested offline only (D58) |
 | Kinect 2 (`libfreenect2`, `iai_kinect2`) | ported, only started by hand (`kinect2.launch.py`); compiles, not tested with a sensor (D59) |
-| motorconf | only the reading part is ported (`motorconf_read`: saves the boards' motor configuration and compares it with `actuators.conf`), tested offline only (D60); writing is not ported |
+| motorconf | dropped (D63): the reading part (`motorconf_read`, D60) fails on the robot, do not run `--dump`; writing is not ported |
 | Orbbec/Astra | not started |
 
 ## Known issues on the ROS 1 side

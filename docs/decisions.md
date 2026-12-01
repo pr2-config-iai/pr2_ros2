@@ -978,6 +978,14 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   `-nav2-map-server` and `-nav2-lifecycle-manager` on c2, from `pr2.launch.py`: the map shows in
   RViz, amcl takes the initial pose and localizes, and `map` -> `odom_combined` -> `base_footprint`
   matches `/amcl_pose`.
+- **Drive by joystick (2026-12-01):** 8.8 m within about 0.8 x 3.6 m, 0.29 m/s and 0.39 rad/s at
+  most. The user watched the scan stay on the walls in RViz. The correction (`map` ->
+  `odom_combined`, computed from `/amcl_pose` and the filtered pose at the same stamp) moved the
+  robot by at most 11 mm and 0.36° per amcl update (median 3 mm, 0.08°), so it did not jump. Between
+  start and end, amcl moved by 10 mm and 0.6°, the odometry by 142 mm and -0.4°, the filter by 24 mm
+  and 3.7°. How close the robot really came to its start was not measured. Against amcl the filter's
+  yaw changed by 3.4° over the drive, which amcl corrected. The sign fits the gyro drift (D43). No
+  stall: no gap above 21 ms in the IMU, odometry or filter, and nothing new in the log.
 - **Open:** the IMU (a GX2 driver port) into the filter.
 
 ## D37: The head Kinect on c2: freenect_stack ported, depth_image_proc fixed
@@ -1211,6 +1219,163 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
 - **Decision:** `frequency: 100.0` in `config/ekf.yaml`, the rate of the odometry and of
   `/joint_states`. Asked for by the user.
 - **Difference from ROS 1:** robot_pose_ekf ran at `freq: 30`.
+- **Measured on the robot (2026-12-01):** `~/libs/pr2_base_measure.py` on c1 (coraplex
+  `NavigateAction` through Giskard, goal threshold 10 mm, goals in `odom_combined`), as on 2026-11-27
+  at 30 Hz. Giskard had the same 80 Hz and 0.5 s braking in its configuration both times (restarted
+  after that change). On 2026-11-27 the EKF did not use the IMU yet (D43), so the rate is not the
+  only difference. 15 cm sideways, peak command 0.19 m/s, one run each way at 30 Hz, three at 100 Hz:
+
+  | | overshoot | error after settling |
+  |---|---|---|
+  | 30 Hz left, right | 8.6, 10.6 mm | 7.1, 9.6 mm |
+  | 100 Hz left | 6.2, 7.5, 6.4 mm | 5.3, 6.7, 5.7 mm |
+  | 100 Hz right | 6.7, 6.9, 7.1 mm | 6.5, 7.0, 7.0 mm |
+
+  - The mean overshoot fell from 9.6 to 6.8 mm. Errors are against the EKF, not the floor. No stall
+    of the EKF, the wheel odometry or the IMU between 2 s before a goal and the stop in these six
+    runs at 100 Hz.
+  - In all eight 15 cm runs the goal counted as reached within 10 mm of it. Where it was checked
+    (both at 30 Hz, the first three at 100 Hz), the command there was still 0.12 to 0.15 m/s. That
+    probably explains part of the remaining overshoot (not tested).
+  - The first goal after the Giskard start (5 cm left) overshot by 37.0 mm and ended 34.4 mm off, but
+    Giskard reported success. Its commands came at 40 Hz instead of 82, and braking took 0.69 s
+    instead of about 0.4. The next one (5 cm right, 82 Hz) overshot by 2.6 mm. The cause of the slow
+    loop is not known. amcl's corrections and a wrong `map` -> `odom_combined` in Giskard do not
+    explain the error.
+- **Whole chain goal on the robot (2026-12-01):** after parking both arms (11.2 s, largest error 0.003
+  rad, base at rest), `r_gripper_tool_frame` to (0.6, -0.3, 1.1) m in `base_footprint`, facing
+  forward, chain from `map`, self-collision avoidance on. It took 7.7 s; Giskard's world has the
+  gripper at (0.604, -0.297, 1.101) m and 0.4 degrees in the start frame. In that world the base
+  moved 0.18 m forward, 0.33 m left and turned 4.6 degrees left; the EKF path is 0.38 m, without
+  going back at the end. The torso did not move.
+  - Fast caster turns, but no back and forth: 1 to 3 reversals per caster in 5.6 s (2 to 3 in the 1.3
+    s of the 15 cm goals) and no jumps of the commanded direction over 45 degrees. The peak, 9.0 rad/s
+    (front left), is the alignment at the start. The casters also turned at about 2 to 3 rad/s around
+    2.2 s, when the command slowed from 0.11 to 0.04 m/s and its direction at the front left caster
+    swung from 71 to 37 degrees and back to 60 (cause unknown), and at up to 3.4 rad/s after the last
+    command.
+  - Giskard sent its commands at 58 Hz throughout (17 ms median, 25 ms at most), not at its
+    configured 80 Hz; park ran at 63 Hz and the base goals at 80 to 82 Hz. Effect on the casters: not
+    known. Cause: see the next point.
+  - No EKF, IMU or odometry stall. amcl's corrections moved the robot by at most 8.8 mm and 0.3
+    degrees per update.
+- **Giskard's cycle time (2026-12-01, offline on c1 with the robot's software stopped):** c1 is a Ryzen
+  9 5950X, about 95% idle with the launch and Giskard up and no goal running. Simulated goals, live
+  URDF, 0.5 s braking, 80 Hz (41 steps, 12.5 ms per cycle) unless noted, mean time per cycle. One run
+  per row, three for the first:
+
+  | Goal | Cycle | QP solve | Variables |
+  |---|---|---|---|
+  | reach, avoidance and arm limit (as on the robot) | 9.0 to 9.7 ms | 7.5 to 7.6 ms (two runs) | 1993 |
+  | reach, arm limit only | 8.8 ms | 7.1 ms | 1992 |
+  | reach, avoidance only | 6.5 ms | 4.6 ms | 1207 |
+  | reach, neither | 4.6 ms | 3.1 ms | 886 |
+  | reach, both, 60 Hz (31 steps, 16.7 ms) | 7.4 ms | 5.8 ms | 1493 |
+  | reach, both, 0.3 s braking (25 steps) | 6.2 ms | 4.6 ms | 1193 |
+  | park, both / avoidance only | 8.0 / 5.9 ms | 6.7 / 4.1 ms | 1680 / 1134 |
+  | base, 15 cm | 2.1 ms | 0.9 ms | 246 |
+
+  - `JointVelocityLimit` on both arms adds one inequality with its own slack per joint and step (14 x
+    39 = 546). In the reach without avoidance it also adds 287 equalities, which fits the 7 joints of
+    the otherwise unused left arm (7 x 41).
+  - The simulation leaves out the robot's inputs. With a recorded message, writing them takes 2.3 ms
+    and announcing them 0.3 ms (2.7 ms together): each of the 8 robot parts goes through all 45 joints
+    every cycle (1.2 ms), and the base pose takes 1.0 ms. The full input
+    path is in the next point.
+  - During one simulated reach the busiest thread's core read 3.6 to 4.7 GHz (5.08 GHz at most).
+    `performance` was not tried.
+- **Reach with the real `pr2_velocity` configuration and a fake robot (2026-12-01):** on its own ROS
+  domain, with joints, odometry and its tf at 100 Hz, `map` to `odom_combined` at 20 Hz and
+  `robot_state_publisher`. One run each. The base moves 0.18 m forward and 0.33 m left, as on the
+  robot (the turn is 3.2 degrees, on the robot 4.6).
+
+  | Mean per cycle | With the arm limit | Without |
+  |---|---|---|
+  | Command rate (robot, with limit: 58 Hz) | 65.1 Hz | 79.6 Hz |
+  | Cycle | 15.3 ms | 12.3 ms (37% over 12.5 ms) |
+  | QP solve | 8.1 ms | 4.9 ms |
+  | Inputs: all | 6.0 ms | 6.0 ms |
+  | of which tf lookup / base pose / joints | 2.2 / 1.5 / 1.4 ms | 2.2 / 1.6 / 1.4 ms |
+  | Elapsed minus CPU time of the control thread | 1.8 ms | 1.7 ms |
+  | Sending commands | 0.2 ms | 0.2 ms |
+
+  - So most of the cycle is the control thread's own CPU time, not waiting. The rest of the inputs' 6.0
+    ms is mostly announcing the state. The tf lookup and the base pose each announce it too.
+  - Against the robot with the limit (17.2 ms, median) the fake robot is about 2 ms faster (15.05 ms).
+    The next point compares them without it.
+  - `ControlLoopProfiler` itself costs about 0.02 ms per cycle (16 timed calls that do nothing). The
+    additions in `pr2_velocity_profiled.py` were not measured separately.
+- **Profiled on the robot, without the arm limit (2026-12-01):** one run each, with
+  `pr2_velocity_profiled.py`, no EKF, IMU or odometry stalls. Park from close by (0.44 rad at most)
+  took 4.4 s; its largest final error was 0.0095 rad and the base stayed still. The reach, with the same
+  target, took 7.5 s. In Giskard's world the gripper ended at (0.601, -0.303, 1.101) m and the base moved
+  0.18 m forward, 0.33 m left and turned 3.4 degrees left.
+
+  | Mean per cycle | Park | Reach | Reach, fake robot |
+  |---|---|---|---|
+  | Cycle starts | 74.0 Hz | 69.7 Hz | 79.6 Hz |
+  | Cycle | 13.2 ms | 14.3 ms | 12.3 ms |
+  | Over 12.5 ms | 65% | 87% | 37% |
+  | QP solve | 4.7 ms | 5.6 ms | 4.9 ms |
+  | Inputs: all | 6.9 ms | 7.1 ms | 6.0 ms |
+  | of which tf lookup / base pose / joints | 2.7 / 1.7 / 1.6 ms | 2.7 / 2.0 / 1.6 ms | 2.2 / 1.6 / 1.4 ms |
+  | CPU time of the control thread | 11.1 ms | 12.1 ms | 10.7 ms |
+  | Elapsed minus that CPU time | 2.1 ms | 2.2 ms | 1.7 ms |
+  | Involuntary context switches | 19.4 | 18.9 | 7.0 |
+
+  - The 2.0 ms between the robot and the fake robot (reach) is spread over the cycle: solver +0.6, inputs
+    +1.0, the rest smaller. 1.4 ms of it is CPU time of the control thread, 0.5 ms waiting. The thread is
+    also interrupted more often. Whether the cause is the clock speed, the caches or the interruptions
+    is not known.
+  - Casters in the reach: 1 to 3 reversals, no commanded jumps over 45 degrees, at most 6.3 rad/s
+    (9.0 at 58 Hz). The casters started at other angles, so one run each does not show an effect of
+    the rate. The rapid rotations did not appear here either.
+  - In park the joints reached 0.7 to 0.9 rad/s (left elbow 0.68, right elbow 0.90). Both upper arm rolls
+    and the right forearm and wrist rolls overshot by 0.035 to 0.038 rad and came back. The effort
+    was at most 5.2 Nm.
+- **Cheaper inputs in Giskard (2026-12-01, 75b22dd14b on `pr2-velocity-config`):**
+  each joint source finds its joints once, until the reported names or the world model change; all
+  inputs of a cycle are announced to the world once, not three times; `lookup_pose` takes the
+  transform from tf directly. Reach with the fake robot, two runs, no arm limit:
+
+  | Mean per cycle | Before (one run) | After |
+  |---|---|---|
+  | Cycle | 12.3 ms | 10.1 to 10.2 ms |
+  | Over 12.5 ms | 37% | 4% |
+  | Inputs: all | 6.0 ms | 3.6 to 3.7 ms |
+  | of which tf lookup / base pose / joints | 2.2 / 1.6 / 1.4 ms | 1.9 / 1.1 to 1.2 / 0.07 ms |
+
+  - The goal ends in the same place, within 1 mm. The robot's cycles take about 16% longer, so about
+    11.7 ms are expected there.
+  - The poses now take most of the input time, mostly CasADi on plain numbers. Compiling that once per
+    connection was left out: the fixed offsets of a connection can change after its creation, and
+    compiled code would keep the old ones.
+  - Tests: 51 input tests pass. 9 are new; 4 of them failed before the change. The other failures (10
+    in the ROS and world tests, 10 in four Giskard files) come from robot and environment packages that
+    are not installed. The first 10 also fail without the change. `krrood check --since HEAD` passes.
+- **On the robot with the cheaper inputs (2026-12-01):** the same park and reach, one run each, no EKF,
+  IMU or odometry stalls.
+
+  | Mean per cycle | Park before | Park now | Reach before | Reach now |
+  |---|---|---|---|---|
+  | Cycle starts | 74.0 Hz | 79.6 Hz | 69.7 Hz | 80.1 Hz |
+  | Cycle | 13.2 ms | 10.6 ms | 14.3 ms | 11.6 ms |
+  | Over 12.5 ms | 65% | 8% | 87% | 23% |
+  | Inputs: all | 6.9 ms | 4.2 ms | 7.1 ms | 4.2 ms |
+  | QP solve | 4.7 ms | 4.8 ms | 5.6 ms | 5.6 ms |
+
+  - Park (0.47 rad at most, 0.44 before) took 4.6 s; its largest final error was 0.0048 rad. The same
+    four rolls overshot by 0.007 to 0.011 rad instead of 0.035 to 0.038. The left elbow reached 1.01
+    rad/s and 6.0 Nm (the model limit is 1.0 rad/s).
+  - In the reach, the base moved 0.17 m forward, 0.33 m left and turned 4.6 degrees left. In Giskard's
+    world the gripper ended at (0.601, -0.293, 1.101) m, 7 mm from the target (3 mm before).
+  - Casters in the reach: at most 4.4 rad/s (6.3 at 70 Hz, 9.0 at 58 Hz), 1 to 3 reversals and no
+    commanded jumps over 45 degrees. They started at other angles each time, so this does not show an
+    effect of the rate. The rapid rotations did not appear.
+- **70 Hz (2026-12-01, the user's decision, 53bd382c6b):** for more room in the control cycle. With the
+  same 0.5 s braking, the horizon is 37 steps instead of 41 and a cycle has 14.3 ms instead of 12.5. Not
+  run on the robot yet.
+
 
 ## D42: The torso IMU: microstrain_3dmgx2_imu from upstream's ROS 2 branch, made to behave as ROS 1
 
@@ -1310,10 +1475,26 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   0.00 deg while the IMU's yaw drifted -0.73 deg (as ROS 1 in the baseline bag: odom_combined yaw
   constant over 30 s with the IMU running). The gate gated every message at standstill and added
   0.18 ms median, 0.28 ms 99th percentile, to the IMU path.
-- **Open, to test later at the robot (needs driving):** turn the base in place (e.g. 90 deg with the
-  joystick) and check yaw sign and rate of `/odometry/filtered` against the odometry and the IMU,
-  and that the filtered yaw follows the IMU while turning; ideally the same turn under ROS 1 for
-  comparison.
+- **Turn in place (2026-12-01, joystick, up to 0.23 rad/s, then back):** left (positive yaw) in two
+  parts, then right. Yaw changes from the first motion until the base had settled:
+
+  | | odometry | IMU | filtered | amcl |
+  |---|---|---|---|---|
+  | left | +84.0° | +83.6° | +83.6° | +82.6° |
+  | right | -87.1° | -84.6° | -85.3° | -86.5° |
+
+  - The signs agree, and so do the peak rates of the odometry and the filter (0.228 and 0.227 rad/s).
+    The IMU's own z rate has the opposite sign because it is mounted upside down; the EKF uses its
+    orientation. While turning, the filtered yaw stayed within 0.5° of the IMU's, also when the
+    odometry was up to 2.6° away from it: so the gate passes the IMU on. (The covariances were not
+    recorded.) In 37 s of standstill before the turn the IMU's yaw drifted 1.7° and the filtered yaw
+    0.00°.
+  - The gyro drift was about 45 mdeg/s (D42: 27 at its calibration, 18 to 23 in the tests above). It
+    still reaches the filtered yaw while the odometry reports motion, which includes about 8 s of
+    settling after each turn (at most 0.6° in the odometry, against the turn). Over both turns:
+    filtered -1.7°, odometry -3.0°, IMU without its drift about -2.9°, amcl -3.9°. There is no
+    ground truth, and amcl's accuracy was not measured.
+  - No EKF or IMU stall in the recording. Not compared with ROS 1.
 
 ## D44: The computer monitors: pr2_computer_monitor ported, with ntpsec, mpstat and hwmon
 
@@ -1410,8 +1591,8 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
 
 ## D47: The calibration: ROS 1's controllers as ros2_control controllers, calibrate_pr2.py on the controller manager
 
-- **Status:** accepted (2026-11-28); ported and tested offline (simulated joints, mock hardware),
-  not yet run on the robot.
+- **Status:** accepted (2026-11-28); ported and tested offline (simulated joints, mock hardware). Run
+  on the robot on 2026-12-01 with the wrist fix, without a power cycle (end of this entry).
 - **Context:** pr2_ros2_control used the zero offsets that ROS 1's calibration left on the motor
   boards; after a power cycle (the boards keep them in RAM) ROS 1 had to calibrate first. ROS 1's
   calibration is `pr2_calibration_controllers` (realtime controllers that drive each joint to its
@@ -1466,8 +1647,8 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   - The hold command is published once the controller's subscription has matched (ROS 1 latched
     it); cleanup is explicit in the order of ROS 1's destructors; groups that were never started
     are not stopped. The embedded velocity controllers publish no `~/state`.
-- **The wrist roll "off by 90°" (the user's report from ROS 1):** found in the code, unchanged in
-  the port on purpose (the user's choice: measure first). The roll's optical flag covers an arc
+- **The wrist roll "off by 90°" (the user's report from ROS 1):** found in the code, first
+  ported unchanged on purpose (the user's choice: measure first), fixed on 2026-12-01 (below). The roll's optical flag covers an arc
   of the turn; the calibration wants its rising edge (entering the flag moving positive). An
   error of exactly the flag's angular width happens when the other edge is latched as the
   "rising" one. Two paths in `WristCalibrationController` allow that:
@@ -1496,9 +1677,41 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
     and "Last calibration rising edge" / "Last calibration falling edge" (encoder counts). Width
     (roll rad) = |rising − falling| × 2π / (encoder pulses per revolution × 60.1714) (the roll moves
     `wrist_r_motor` 60.17 motor rad per rad). Also note whether the reading flickers at the edges.
-  - The fix to add after the measurement (not done): a debounce on `MOVING_ROLL_TO_LOW` like
-    JointCalibrationController's, and a direction check in `MOVING_ROLL` (calibrate again when the
-    roll moved backwards since leaving the flag).
+  - **Measured (2026-12-01)**, motors halted, by hand in the positive direction, flex still (at most
+    0.3° of movement). Latched edges, sampled at 1 Hz; shorter flickers can be missed:
+    - Left: one clean flag, 178.9° on and 181.1° off (sum 360.0°). The wrong edge would be off by
+      about 180°, so (a) and (b) as described do not explain 90° on the left wrist.
+    - Right: the same 181.3° off, but the 178.7° that should be on has gaps. Two full turns gave the
+      same edges to 0.2°, and the parts of an earlier run that overlap match. In degrees after the
+      real rising edge: on 0 to 58.5, off to 80.4, on to 87.1, off to 105.4, on to 110.2, off to
+      118.1, on to 131.7, off to 142.7, on to 178.7. A short "on" at 102.7 to 103.6 was seen in one
+      of the two turns (the earlier run also latched its falling edge). The gaps depend on the
+      position, so the flag (dirt, damage) or the sensor's alignment is likely; not inspected yet.
+    - With ROS 1's search (before the fix below), every end of a gap can be taken as the rising edge. A roll search that
+      starts 0 to 142.7° after the real edge (40 % of the turn) is then off by 80, 103 or 105, 118 or
+      143°. Roll 0 is at about 86°, which gives 103 or 105°. This very likely explains the report:
+      it was the right wrist, about but not exactly 90° off, and the left one was never a problem (the
+      user and colleagues, 2026-12-01). No wrong calibration was reproduced on the robot.
+    - The calibration of 2026-12-01 is right: the real rising edges are at -0.88° (left) and -85.90°
+      (right), the robot description has -0.54° (with the 85° offset) and -85.54°.
+  - **Fix (2026-12-01, the user's choice), installed on c1, first used on 2026-12-01 (end of this entry):** the
+    fix planned before the measurement is not enough: 200 cycles of debounce are about 14° at 1.2
+    rad/s, but the gaps are up to 21.9°, and a direction check does not see them. Instead, a rising
+    edge only counts after at least 90° of positive roll motion with the flag off. The count starts
+    again when the flag is on or the roll moves back by more than 0.01 rad. An edge that comes too
+    early sends the search on (`MOVING_ROLL_TO_LOW`). The real off part is 181° on both wrists. The
+    search can take up to about 1.25 turns. This is the only deviation from ROS 1's search, which
+    still has the problem.
+    - Tests: the measured flags (the right one also with the blip, and with one cycle of flicker at
+      the first falling edge it crosses), from 72 starts around the turn each; flicker; pushed back
+      into the flag, also after more than 90°. The new code passes all 14 tests. ROS 1's search fails
+      6 of them: with the measured right flag, 29 of 72 starts are off by 80, 105, 118 or 143°
+      (with the blip also 103°). The tests use the left wrist's URDF with the right wrist's flag.
+    - Not covered: a flicker in the real off part after 90° of motion would still be taken as the
+      edge (none was seen in the measurements), and a flag without 90° of off part would never
+      calibrate.
+  - The right wrist was checked after the calibration of 2026-12-01 (offsets and by eye, see the end).
+    **No calibration with ROS 1 while the flag has gaps:** it can still take a false edge.
 - **Consequences:** after a power cycle `pr2.launch.py` moves the robot through ROS 1's
   calibration before starting the controllers (torso up to 0.25 m, arms one joint group at a time,
   grippers, head, laser tilt, casters); with offsets on the boards it skips everything. It needs
@@ -1521,15 +1734,57 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   1. Relaunch with offsets on the boards (no power cycle): nothing moves, the hardware log reports
      every calibrated transmission with no "Not calibrated" warning, `/calibrated` is true and the
      controllers start. Calibration has to happen once per power cycle, not on every launch.
+     **Done on 2026-12-01** with the e-stop pressed: no calibration controller was activated,
+     `/calibrated` was true, all 9 controllers became active, all 32 "Calibration Offset" values
+     stayed the same, and 22 transmissions used the stored offsets.
   2. After a power cycle (boards without offsets): the full sequence with the run-stop released and
      `imu:=true`, supervised (torso, arms group by group, grippers, head, laser tilt, casters);
      the offsets are written to the boards (diagnostics "Calibration Offset") and step 1 holds
      afterwards.
-  3. An interrupted calibration (Ctrl-C mid-sequence): the next launch calibrates only the joints
-     still without an offset.
+  3. An interrupted calibration (Ctrl-C mid-sequence): the next launch skips the sequences that are
+     complete, but runs **all** groups of a sequence in which any joint is uncalibrated. One missing
+     arm joint raises the torso and recalibrates both arms, so keep the arms' space clear.
   4. `calibrate_pr2.py --recalibrate` while the controllers run: they stop, the joints recalibrate,
      and the controllers start again.
-  5. The wrist roll flag measurement above, then the fix.
+  5. ~~The wrist roll flag measurement above~~ (done 2026-12-01). The fix
+     (above) is installed. Check the right wrist after 2, **before 3 and 4**: by eye, and the real rising
+     edge at about -85.5°.
+- **First full calibration on the robot (2026-12-01), with the wrist fix:** supervised, without a power
+  cycle. `pr2.launch.py start_controllers:=false teleop:=false calibrate:=false`, then by hand
+  `calibrate_pr2.py --force_calibration`. No default controller runs, so nothing uses the new offsets
+  before they are checked, and `joint_state_broadcaster` keeps publishing. Without a power cycle the
+  encoders keep their reference, so the new offsets can be compared with the old ones (saved from
+  `/diagnostics` in `~/pr2_offsets_{before,after}_calibration_2026-12-01.json`). It completed in 105 s,
+  without errors, "stuck" or "falling edge" messages; 24 motors are "Calibrated by controller".
+  - Change of the zero positions, after removing whole turns of the continuous joints (with the gear
+    ratios of the robot description):
+    - right wrist roll **+0.063 degrees** (4 whole turns removed) and flex -0.098; left roll -0.034 (4
+      whole turns removed) and flex -0.052. A false edge of the right flag would give 80 to 143 degrees. So
+      the right roll agrees with the calibration whose real rising edge was measured at -85.90 degrees.
+      One run: how often the search met a gap in the flag is not known.
+    - arms at most 0.37 degrees (right upper arm roll), head 0.13, laser tilt 0.01, torso 0.008 mm. Casters
+      at most 0.14 degrees, except the back-left one: **+1.0 degrees**. Not known whether its old or its
+      new offset is off. Grippers (not converted): 0.10 and 0.09 motor rad.
+  - Over the 105 s: 20 control loop overruns, against 110 to 220 in about 20 s with the default
+    controllers and Giskard running. The cause of the difference was not looked into.
+  - The right wrist also looked correct by eye (the user), and the calibration looked fine. At the end
+    the arms went limp: the hold controllers stop and no default controllers were running. With the
+    normal launch there may be a gap too, until they start (not seen yet).
+  - The normal launch afterwards (e-stop pressed) calibrated nothing and kept all 32 offsets; all 9
+    controllers became active. At the e-stop release the safety code moved the joints that were past
+    their soft limits back, without trouble: right wrist flex 0.082 to -0.084 rad in 0.2 s (up to 2.6
+    rad/s, 4.8 Nm), right upper arm roll 0.662 to 0.652, left wrist flex -0.081 to -0.089. They stop 0.002
+    to 0.016 rad past the limit. The head went from -0.502 to -0.388 (1.8 rad/s, 12.6 Nm).
+  - Not checked: a power cycle, an interrupted calibration, and `--recalibrate`.
+- **Hazards found while preparing it (from the code, not tested):**
+  - **Releasing the e-stop during a calibration does not resume it.** D26 restarts every active
+    controller: the group being calibrated begins again with its offsets at 0, and the hold controllers
+    take the current position. If the torso has sunk, it is held there while the arms calibrate. So:
+    e-stop, leave it pressed, stop `calibrate_pr2.py` with Ctrl-C, and only then decide.
+  - **Ctrl-C with the motors on** takes the support away from the arms. Press the e-stop first.
+  - **`--recalibrate`** stops all active controllers, also `joint_state_broadcaster` (no `/joint_states`
+    or tf of the joints meanwhile), and starts them again at the end, also after a failure. ROS 1's
+    joint states did not come from such a controller. Not changed yet.
 
 ## D48: The wrist F/T sensor: ROS 1's ft.launch as a parameter file, wrist_ft_sensor_cleaner ported
 
@@ -1866,9 +2121,21 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   manager at 10 us. The last overruns of each second, sampled over a minute, were all just over
   1 ms: 931 to 975 us in `read()` (the EtherCAT round trip and the state updates) and 35 to 77 us
   in the controller manager. D57's extra work per cycle with unclaimed outputs takes about 0.04 us
-  in a benchmark outside the control loop, so it is unlikely to be the cause. There was no
-  comparison with the build before D57, and the cause is unknown. `Recent Control Loop Overruns`
-  counts since the last publish, about 1 s, not 30 s.
+  in a benchmark outside the control loop, so it is unlikely to be the cause. The
+  cause is unknown. `Recent Control Loop Overruns` counts since the last publish, about 1 s, not 30 s.
+- **Compared with the build before D57 (2026-12-01):** `pr2.launch.py calibrate:=false`, all
+  controllers, motors halted, 5 minutes each from about 2 minutes after the start, one run each.
+  pr2_ros2_control from before D57 (`6817b5d`): 191.7 a minute (per minute 237, 202, 166, 177, 174).
+  With D57: 146.2 (the first four minutes 125, 175, 148, 141). The EtherCAT round trip was 679 us on
+  average in both, the controller manager 43 and 40 us. So D57 does not explain the overruns. The
+  rate varies between runs (174.5 over 89 s earlier that day with D57) and is still far above D34's
+  12. The longest EtherCAT round trip was 5.6 to 5.7 ms in both runs (as in D28 and D34).
+- **Motor release (2026-12-01):** the controllers restarted before the motors were released (D26),
+  and only the head tilt moved (1.456 to 1.318 rad, up to 1.8 rad/s, as in D31). All 33 boards were
+  OK and the offsets unchanged. Then the head, both grippers (0.088 m to closed and back to 0.08 m)
+  and briefly the base were moved by joystick, without errors in the log. 146 overruns a minute over
+  3.3 minutes of that, the longest EtherCAT round trip still 5.8 ms. Then the torso (D61). The arms
+  were not moved.
 - **Refs:** pr2_controllers (ethercat_trigger_controllers), pr2_ethercat_drivers (pr2_ros2_control).
 
 ## D58: The camera synchronizer, and the forearm and stereo launch files
@@ -1926,7 +2193,7 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
 
 ## D60: Only the reading part of motorconf ported, as motorconf_read
 
-- **Status:** accepted (2026-11-28).
+- **Status:** superseded by D63 (2026-12-01): the dump fails on the robot.
 - **Context:** ROS 1's `motorconf` writes the actuator info (EEPROM page 4095) and the heating model
   config (page 4093) to the motor control boards. A mistake there is permanent and also affects
   ROS 1: a wrong `encoder_reduction` sign, for example, reverses the effort. According to a comment
@@ -1963,8 +2230,8 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
 
 ## D61: Joystick head and torso as velocity references
 
-- **Status:** accepted (2026-11-28), not tested on the robot yet. Closes the head control open item
-  of D32.
+- **Status:** accepted (2026-11-28). On the robot the head and the torso work (2026-12-01,
+  details and what is left in open_items.md item 14). Closes the head control open item of D32.
 - **Context:** IAI's `pr2_teleop_joy_ds4.launch` also moved the head and the torso with `teleop_pr2`.
   Both were sent as short trajectories (a position ahead of the current one, plus its velocity) to
   `head_traj_controller` and `torso_controller`, which are not ported (D39). The joints are now
@@ -2088,3 +2355,27 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   without the node. Publish the stop request on `/robotsound` instead (open_items.md).
 - **Note:** `BACKINGUP` is never silent. The node plays it at (volume + 0.1) / 2, as in ROS 1.
 - **Refs:** audio_common (`soundplay_node.py`), pr2_ros2 (`sound.launch.py`).
+
+## D63: motorconf is dropped
+
+- **Status:** accepted (2026-12-01); supersedes D60.
+- **Context:** `motorconf_read --dump` was run once on the robot. It found all 37 devices and skipped
+  the four without a motor configuration, but the first page read failed on all 33 boards. Nothing
+  was saved. Each board accepted the first mailbox write, but had not processed it after 100 ms, so
+  the next write was refused.
+  - The write that got stuck puts zeros in the board's volatile SPI buffer. The EEPROM commands come
+    after it and were never sent, so no EEPROM was read or written.
+  - Likely cause, not tested: the boards do not process the mailbox in SAFEOP, which D60 assumed. The
+    driver and ROS 1's `motorconf` go to OP first.
+- **Decision (the user's choice):** motorconf is only wanted if it is not risky. Reading would
+  probably need OP. OP does not write to the EEPROM, and the driver uses it at every start, but the
+  boards can accept motor commands in it. It is not worth that: the backup is only needed for
+  writing, and ROS 1's `motorconf` is still on the robot.
+- **Consequences:** there is no EEPROM backup. The code of `motorconf_read` stays as it is; do not run
+  `--dump`. ROS 1's `motorconf` is not a safe replacement for it: it also goes to OP, calls the
+  boards' `initialize()` and can write to the EEPROM, with the problems listed in D60.
+- **After the failed dump (2026-12-01, read-only launch, no power cycle):** the driver started
+  normally, with no errors and the same heating model warnings as before. All 33 boards report 0
+  mailbox errors and retries. All 32 "Calibration Offset" values are the same as before, and 22
+  transmissions use the stored offsets.
+- **Refs:** pr2_ethercat_drivers (ethercat_hardware: `motorconf_read`).
