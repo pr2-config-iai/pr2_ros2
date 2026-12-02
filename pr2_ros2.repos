@@ -18,10 +18,6 @@ repositories:
     type: git
     url: https://github.com/pr2-config-iai/freenect_stack.git
     version: ros-jazzy-main
-  iai_kinect2:
-    type: git
-    url: https://github.com/pr2-config-iai/iai_kinect2.git
-    version: ros-jazzy-main
   iai_pr2:
     type: git
     url: https://github.com/code-iai/iai_pr2.git
@@ -29,10 +25,6 @@ repositories:
   image_pipeline:
     type: git
     url: https://github.com/pr2-config-iai/image_pipeline.git
-    version: ros-jazzy-main
-  libfreenect2:
-    type: git
-    url: https://github.com/pr2-config-iai/libfreenect2.git
     version: ros-jazzy-main
   microstrain_3dmgx2_imu:
     type: git

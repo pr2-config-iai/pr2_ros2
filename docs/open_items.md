@@ -1,6 +1,6 @@
 # Open items of the ROS 2 port
 
-Collected from [`decisions.md`](decisions.md) (D1 to D65) and the comparison with what ROS 1's
+Collected from [`decisions.md`](decisions.md) (D1 to D66) and the comparison with what ROS 1's
 `robot.launch`, `pr2.launch` and `pr2-c2.launch` (pr2_fixes) start. Strike an item when it is
 done and note where (a D entry or a commit). Open development work that ROS 1 never had (velocity
 feedforward, tuning) is not listed here; it is in D28, D30 and D31.
@@ -106,7 +106,7 @@ Ported and tested offline or only partly on the robot.
    - ~~Check that the robot moves as before~~: checked by joystick on 2026-12-01 for the head, both
      grippers and, only briefly (about 2 cm and 0.8° in total), the base. The user reports that
      driving and the head work. No errors in the log, all 33 boards OK, offsets unchanged. The torso
-     worked too (item 14). The arms have not been moved: make their first Giskard goal small and slow.
+     worked too (D61). The arms have not been moved: make their first Giskard goal small and slow.
    - **Loop overruns:** 120 to 190 a minute with all controllers, D34 had about 12. D57 does not
      explain them: the build before it had 192 a minute and the current one 146 (2026-12-01, the
      numbers are in D57). The user's choice (2026-12-01): go on with the tests. The 5 ms stalls are
@@ -126,42 +126,15 @@ Ported and tested offline or only partly on the robot.
       points, stamps from the trigger, and the projector. It must go off when its controller stops
       and work again after a motor release (D26).
 11. ~~**Prosilica from `pr2.launch.py` (D55).**~~ Done on 2026-11-28 (D55).
-12. **Kinect 2 (D59).** Only compiled and started without a sensor. Needs a sensor and its
-    calibration.
+12. ~~**Kinect 2 (D59).**~~ Dropped (D66): the robot has no Kinect 2 any more.
 13. ~~**EEPROM backup with `motorconf_read` (D60).**~~ Dropped (D63): the dump fails on the robot.
     **Do not run `motorconf_read --dump`.** There is no EEPROM backup.
-14. **Joystick head and torso (D61).** Both work on the robot (2026-12-01, user's report and a
-    recording of the joints, not of the joystick). Head: pan -0.64 to 0.50 rad, tilt 1.318 to 0.12 rad, so
-    it moves back in from beyond its limit. After the moves it held within 3 mrad. The base stood
-    still in the 7 head movements apart from driving. Averaged over 0.1 s, pan reached 0.39 and tilt
-    0.43 rad/s, above the commanded maximum of 0.3, but the user saw no jerk and calls it very
-    smooth: no acceleration limit needed. Torso: 0.272 to 0.299 m and back at 10 mm/s, up with about
-    2900 to 3800 N, down with about -900 to -1800 N, and it holds after stopping. Starts reach the
-    6000 N clamp for a moment (p 1e6 x 0.01 m/s is 10000 N). Near the upper limit it slowed down
-    and the effort stayed at about 2100 to 3300 N, so it did not run up to the clamp.
-    Not checked: the directions against ROS 1, the release of L2 and of L1 separately, full
-    deflection on purpose, the head's limits and the torso's lower limit. The full list, with the
-    e-stop within reach:
-    - Stop other senders of head and torso references (e.g. Giskard) first: nothing decides between
-      them and the joystick.
-    - Head (L1 + L2 + right stick), small deflections first: compare the directions with ROS 1 (same
-      axes and signs), check that the base stays still and that the head stops and holds on release
-      of L2 and of L1.
-    - Torso (L1 + button 2 up, button 1 down): direction, and stop on release.
-    - Then the head at full deflection (0.3 rad/s, D31 tested steps of 0.2): start, and release L1
-      while it moves, for pan and tilt. If it jerks or overshoots, add an acceleration limit to the
-      teleop.
-    - The slowdown at the limits: pan ±2.7 rad, tilt -0.34 and 1.27 rad, torso 0.013 and 0.3 m. The
-      efforts on `controller_state` must not run up to the controllers' clamps there.
-    - ~~After an e-stop release the head tilt is beyond its limit (D34): it must still move back in.~~
-      Done.
-15. ~~**Speaker (D62).**~~ Done on 2026-12-02 (D62): started by `pr2.launch.py`; speech, the built-in
+14. ~~**Speaker (D62).**~~ Done on 2026-12-02 (D62): started by `pr2.launch.py`; speech, the built-in
     sounds 2 to 5, a loop and its stop, and two action goals were heard, the goals `SUCCEEDED`, and
     nothing was left on c2 after Ctrl-C. At volume 1.0 only after the speaker's mixer on c2 was raised
-    from `PCM` 21 of 44 to 44 (`amixer -c Speaker sset PCM 100%`). **Still to do:** save it on c2's
-    host, not in the container, with `sudo alsactl store 3` (a colleague with sudo). Until then a
-    reboot sets it back to 21. On 2026-12-02 it was saved only in the container `ubuntu2404b`, whose
-    file is not loaded at boot.
+    from `PCM` 21 of 44 to 44 (`amixer -c Speaker sset PCM 100%`). A colleague saved it on c2's host
+    with `sudo alsactl store 3` (the host's `/var/lib/alsa/asound.state` has 44), so it survives a
+    reboot.
     Commands, from a container shell on c1 after `source ~/workspace/ros2_ws/install/setup.bash`:
     `ros2 run sound_play say.py 'Hello' voice_kal_diphone 1.0`, `ros2 run sound_play playbuiltin.py 2
     1.0`. Stop a loop with `ros2 topic pub --once -w 1 /robotsound sound_play_msgs/msg/SoundRequest
@@ -176,9 +149,9 @@ What ROS 1 ran on the robot that ROS 2 does not have yet. ROS 1's trajectory con
 1. **`laser_tilt_controller` (D35, D39).** A `LaserScannerTrajController` from
    `pr2_default_controllers`. Nothing at IAI commanded it under ROS 1. Its joint is now commanded
    and calibrated (D47).
-2. ~~**Joystick torso and head (D32).**~~ Ported in D61, as velocity references; the robot test is
-   item 14 above.
-3. ~~**`sound_play`** (on c2 in ROS 1).~~ Ported in D62; the robot test is item 15 above.
+2. ~~**Joystick torso and head (D32).**~~ Ported in D61, as velocity references, and tested on the
+   robot (D61).
+3. ~~**`sound_play`** (on c2 in ROS 1).~~ Ported in D62; the robot test is item 14 above.
 4. **`runtime_logger`.** ROS 1 recorded `/diagnostics` and `/motor_trace/*` to `/hwlog`.
 5. **Tools:**
    - ~~**`motorconf`**~~: dropped (D63). Reading (`motorconf_read`, D60) does not work on the robot and
@@ -191,7 +164,7 @@ What ROS 1 ran on the robot that ROS 2 does not have yet. ROS 1's trajectory con
    - the Orbbec (`2bc5:0402`) on c2 and the Astra in the robot description (ROS 1's `add-astra`
      branch, D37);
    - ~~optional, because they were off in ROS 1: prosilica, the forearm and stereo cameras,
-     kinect2~~: ported (D55 to D59), off by default; kinect2 is only started by hand. The tests
-     still to do on the robot are items 9 to 12 above.
+     kinect2~~: ported (D55 to D58), off by default. The tests still to do on the robot are
+     items 9 and 10 above. The Kinect 2 is dropped (D66).
 7. **Optional, because they were off in ROS 1:** `wifi_ddwrt`, `network_detector`,
    `wifi_monitor.py`, `nvidia_temp.py` (D44).

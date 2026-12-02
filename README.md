@@ -50,9 +50,7 @@ one on c2 (pr2b), `ubuntu2404b`, for the Hokuyos (D35; it needs `ros-jazzy-urg-n
 `ros-jazzy-image-transport-plugins`, `ros-jazzy-stereo-image-proc` for the stereo cameras (D58), and ssh from c1 to `pr2b` without a
 prompt). c1's container needs `ros-jazzy-robot-localization`; both need `sysstat` and
 `ntpsec-ntpdate` for the computer monitors (D44). For the speaker, c2's container needs the packages
-listed in D62 and its user in the group `audio` (`sudo usermod -aG audio ease`). Building the workspace needs `libturbojpeg0-dev`
-(libfreenect2, D59); without it, add
-`--packages-skip libfreenect2 kinect2_registration kinect2_bridge` to `colcon build`. Both use the same workspace, since the home directory is shared.
+listed in D62 and its user in the group `audio` (`sudo usermod -aG audio ease`). Both use the same workspace, since the home directory is shared.
 
 `~/.bashrc` is shared with the host, and distrobox copies the host's environment into the
 container. To get a clean Jazzy environment with the workspace in container shells (decisions D13,
@@ -100,7 +98,7 @@ What is still to test on the robot and what is still to port: [`docs/open_items.
 | Wrist F/T sensor (left gripper) | ported (D48): ROS 1's `/etc/ros/noetic/ft.launch` converted to `pr2_ros2_control/config/ft.yaml` for the hardware node (`/ft/l_gripper_motor`); the cleaner is the C++ controller `l_wrist_ft` in the realtime loop (D50, in place of ROS 1's Python `wrist_ft_sensor_cleaner`): `/l_wrist_ft/wrench` (external wrench, ROS 1's `_zeroed`) and `wrench_unbiased` (`_clean`), services `tare`, `calibration_start` and `calibration_stop`, gravity from the joint positions; its parameters in `config/l_wrist_ft_params.yaml` of the checkout. Read at standstill on the robot, also through the controller (D50); tare and calibration not yet run on the robot |
 | Prosilica (c1) | ported, off by default (`prosilica:=true`); `prosilica.launch.py` and `pr2.launch.py` stream 2448x2050 at 2 Hz from the camera (D55) |
 | Forearm and stereo cameras (c2), their triggers, the projector and the synchronizer (c1) | ported, off by default (`forearm_cameras:=true`, `stereo_cameras:=true`); the forearm triggers run on the robot, but no WGE100 camera was found on c2's `eth1` (D56, D57); the rest is tested offline only (D58) |
-| Kinect 2 (`libfreenect2`, `iai_kinect2`) | ported, only started by hand (`kinect2.launch.py`); compiles, not tested with a sensor (D59) |
+| Kinect 2 | dropped (D66): the robot has none; the port (D59) is removed from the workspace |
 | motorconf | dropped (D63): the reading part (`motorconf_read`, D60) fails on the robot, do not run `--dump`; writing is not ported |
 | Orbbec/Astra | not started |
 

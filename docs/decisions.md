@@ -2168,7 +2168,7 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
 
 ## D59: The Kinect 2 driver ported, not started by pr2.launch.py
 
-- **Status:** accepted (2026-11-28).
+- **Status:** superseded by D66 (2026-12-02): the Kinect 2 is dropped.
 - **Context:** ROS 1 ran `kinect2_bridge` on the computer `pr2-head`, and the include in `pr2.launch`
   was commented out. `pr2-head` does not answer, and neither c1 nor c2 has a Kinect 2 on USB.
 - **Decision:** `kinect2_registration` and `kinect2_bridge` are ported (code-iai, 0e2c5f6).
@@ -2230,8 +2230,8 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
 
 ## D61: Joystick head and torso as velocity references
 
-- **Status:** accepted (2026-11-28). On the robot the head and the torso work (2026-12-01,
-  details and what is left in open_items.md item 14). Closes the head control open item of D32.
+- **Status:** accepted (2026-11-28). On the robot the head and the torso work (2026-12-01; the
+  user checked the rest and found it good, 2026-12-02). Closes the head control open item of D32.
 - **Context:** IAI's `pr2_teleop_joy_ds4.launch` also moved the head and the torso with `teleop_pr2`.
   Both were sent as short trajectories (a position ahead of the current one, plus its velocity) to
   `head_traj_controller` and `torso_controller`, which are not ported (D39). The joints are now
@@ -2325,9 +2325,9 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   - the container's user in the group `audio`: `/dev/snd/*` is `root:audio` 0660, and `ease` was in
     `audio` on the host but not in the container. In the container: `sudo usermod -aG audio ease`.
   - the speaker's mixer at full volume (2026-12-02), saved on c2's host so that it survives a reboot:
-    `amixer -c Speaker sset PCM 100%`, then `sudo alsactl store 3` on the host. The host's
-    `/var/lib/alsa/asound.state` still has `PCM` 21 of 44 (open_items.md); a store in the container
-    writes the container's file, which nothing loads at boot.
+    `amixer -c Speaker sset PCM 100%`, then `sudo alsactl store 3` on the host (done by a
+    colleague; the host's `/var/lib/alsa/asound.state` has `PCM` 44 of 44). A store in the
+    container writes the container's file, which nothing loads at boot.
 - **Tested offline on c1 (ROS domain 77, nothing played):**
   - `sound_play`'s tests pass (23 C++, 5 Python).
   - The apt 0.4.1 node, on ALSA's `null` device, reported the error at 10 Hz. Its action goals got no
@@ -2471,3 +2471,17 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
     it passes, as before the change.
 - **Refs:** pr2_ethercat_drivers (`ft_cleaner_core`, `ft_cleaner`, `config/l_wrist_ft_params.yaml`,
   `config/controllers.yaml`), open item 8.
+
+## D66: The Kinect 2 is dropped
+
+- **Status:** accepted (2026-12-02); supersedes D59.
+- **Context:** the robot has no Kinect 2 any more. c2's USB has the head Kinect 360 (`045e:02ae`,
+  D37, publishing from `pr2.launch.py`) and an Orbbec (`2bc5:0402`, not ported); neither c1 nor c2
+  has a Kinect 2 (`045e:02c4` or `02d8`), and ROS 1's `pr2-head`, which ran it, does not answer. The
+  head's other camera is the stereo pair (WGE100 on Ethernet, D56 to D58).
+- **Decision (the user's choice):** remove the port. `kinect2.launch.py` is deleted, and
+  `iai_kinect2` and `libfreenect2` are no longer in `pr2_ros2.repos`, so the workspace builds without
+  `libturbojpeg0-dev`.
+- **Consequences:** open item 12 is dropped. The URDF's `head_mount_kinect2_*` frames (iai_pr2)
+  stay; nothing uses them.
+- **Refs:** D59; pr2_ros2 (`kinect2.launch.py` in the history before this change).
