@@ -2285,7 +2285,8 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
 
 ## D62: sound_play from upstream's ros2 branch, with ROS 1's main loop
 
-- **Status:** accepted (2026-11-28), tested on c2's speaker at volume 0 (2026-11-29), not heard yet.
+- **Status:** accepted (2026-11-28), tested on c2's speaker at volume 0 (2026-11-29), heard on the
+  robot from `pr2.launch.py` (2026-12-02).
 - **Context:** ROS 1's `pr2-c2.launch` ran Noetic's `sound_play` 0.3.18 (`soundplay_node.py`, node
   `sound_play`, no parameters) on c2, where the speaker is (Logitech USB). Nothing in our
   workspaces uses it. Jazzy has the apt package `ros-jazzy-sound-play` 0.4.1, with the same topic
@@ -2323,6 +2324,10 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
     `gir1.2-gst-plugins-base-1.0` in the container (`rosdep` installs them);
   - the container's user in the group `audio`: `/dev/snd/*` is `root:audio` 0660, and `ease` was in
     `audio` on the host but not in the container. In the container: `sudo usermod -aG audio ease`.
+  - the speaker's mixer at full volume (2026-12-02), saved on c2's host so that it survives a reboot:
+    `amixer -c Speaker sset PCM 100%`, then `sudo alsactl store 3` on the host. The host's
+    `/var/lib/alsa/asound.state` still has `PCM` 21 of 44 (open_items.md); a store in the container
+    writes the container's file, which nothing loads at boot.
 - **Tested offline on c1 (ROS domain 77, nothing played):**
   - `sound_play`'s tests pass (23 C++, 5 Python).
   - The apt 0.4.1 node, on ALSA's `null` device, reported the error at 10 Hz. Its action goals got no
@@ -2350,7 +2355,18 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   with `ros2 topic pub`, and `ros2 action send_goal` all worked from c1. `playbuiltin.py`'s sound was
   cut off by `say.py`, which came right after it, as intended (#291).
 
-  Not tested: whether it can be heard, and the start from `pr2.launch.py` (open_items.md).
+- **Heard on the robot (2026-12-02):** started by `pr2.launch.py` (motors halted), commands from a
+  container shell on c1 (`source ~/workspace/ros2_ws/install/setup.bash` first: `sound_play` is
+  only in the workspace). Devices / Sound was OK.
+  - **Too quiet at first:** speech at 0.3 was "way too quiet", at 0.7 and 1.0 still quiet. The
+    speaker's hardware mixer on c2 was at `PCM` 21 of 44 (-20 dB). At 44 (+3 dB, `amixer -c Speaker
+    sset PCM 100%`), speech at 1.0 was fine. Bass and treble are at the middle (24 of 48), bass boost
+    and auto gain control off.
+  - Built-in sounds 2 to 5 at 1.0: all heard, loud enough, and different from each other.
+  - A loop of sound 3 repeated until the stop request (`sound: -1, command: 0`) on `/robotsound`
+    stopped it; the diagnostics then said 0 sounds playing.
+  - Two `/sound_play` action goals (sound 3, once, at 1.0) were heard and ended `SUCCEEDED`.
+  - After Ctrl-C of `pr2.launch.py`, no `soundplay_node` was left on c2.
 - **Found, not fixed:** upstream's `shutup.py` crashes at startup, because it creates `SoundClient()`
   without the node. Publish the stop request on `/robotsound` instead (open_items.md).
 - **Note:** `BACKINGUP` is never silent. The node plays it at (volume + 0.1) / 2, as in ROS 1.

@@ -165,43 +165,17 @@ Ported and tested offline or only partly on the robot.
       efforts on `controller_state` must not run up to the controllers' clamps there.
     - ~~After an e-stop release the head tilt is beyond its limit (D34): it must still move back in.~~
       Done.
-15. **Speaker (D62).** Works on c2 at volume 0, also with the commands below from c1. Nobody has heard
-    it yet, and it was not started from `pr2.launch.py`. With `pr2.launch.py` running, in a container
-    shell on c1 (the volume is from 0 to 1). Wait for each sound to end: a new `say.py`,
-    `playbuiltin.py` or action goal cuts off the sound before it.
-    - **Speech:** "Hello" must be heard from the robot's speaker and be understandable. Start at 0.3,
-      then raise it and note a good volume:
-
-      ```bash
-      ros2 run sound_play say.py 'Hello' voice_kal_diphone 0.3
-      ```
-    - **Built-in sounds:** 2 to 5 must be heard. 1 (`BACKINGUP`) is played at (volume + 0.1) / 2, so
-      it is never silent:
-
-      ```bash
-      ros2 run sound_play playbuiltin.py 2 0.3
-      ```
-    - **Loop and stop:** the first command must repeat the sound until the second one stops it. Do not
-      use `shutup.py`, it crashes (D62).
-
-      ```bash
-      ros2 topic pub --once -w 1 /robotsound sound_play_msgs/msg/SoundRequest "{sound: 3, command: 2, volume: 0.3}"
-      ros2 topic pub --once -w 1 /robotsound sound_play_msgs/msg/SoundRequest "{sound: -1, command: 0}"
-      ```
-    - **Action:** run it twice. The sound must be heard and the goal must end with `SUCCEEDED` both
-      times:
-
-      ```bash
-      ros2 action send_goal /sound_play sound_play_msgs/action/SoundRequest \
-          "{sound_request: {sound: 3, command: 1, volume: 0.3}}"
-      ```
-    - **Diagnostics:** Devices / Sound must be OK. This does not show that the speaker works: the node
-      reports OK even when it cannot open the device (as ROS 1's).
-    - **Stop:** after Ctrl-C of `pr2.launch.py`, no `soundplay_node.py` may be left on c2.
-    - If nothing is heard: on c2's host, `head -1 /proc/asound/Speaker/pcm0p/sub0/status` must say
-      `RUNNING` during a sound (best during the loop). If it does, check the speaker's volume and mute
-      (`alsamixer -c Speaker`). If it says `closed`, check that `id ease` in the container lists
-      `audio`, and the device name (`aplay -L`).
+15. ~~**Speaker (D62).**~~ Done on 2026-12-02 (D62): started by `pr2.launch.py`; speech, the built-in
+    sounds 2 to 5, a loop and its stop, and two action goals were heard, the goals `SUCCEEDED`, and
+    nothing was left on c2 after Ctrl-C. At volume 1.0 only after the speaker's mixer on c2 was raised
+    from `PCM` 21 of 44 to 44 (`amixer -c Speaker sset PCM 100%`). **Still to do:** save it on c2's
+    host, not in the container, with `sudo alsactl store 3` (a colleague with sudo). Until then a
+    reboot sets it back to 21. On 2026-12-02 it was saved only in the container `ubuntu2404b`, whose
+    file is not loaded at boot.
+    Commands, from a container shell on c1 after `source ~/workspace/ros2_ws/install/setup.bash`:
+    `ros2 run sound_play say.py 'Hello' voice_kal_diphone 1.0`, `ros2 run sound_play playbuiltin.py 2
+    1.0`. Stop a loop with `ros2 topic pub --once -w 1 /robotsound sound_play_msgs/msg/SoundRequest
+    "{sound: -1, command: 0}"`, not with `shutup.py`, which crashes (D62).
 
 ## To port
 
