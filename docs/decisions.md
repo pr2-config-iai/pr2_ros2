@@ -2433,3 +2433,41 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
     launch stopped cleanly in 3.3 s with nothing left. That is close to `pr2b_run.py`'s 4 s stop
     timeout; after it, only the ssh to c2 is closed, the scream still plays out.
 - **Refs:** pr2_ros2 (`sound_cue.py`, `sound.launch.py`, `pr2.launch.py`, `sounds/`).
+
+## D65: a force correction matrix for the left wrist F/T sensor
+
+- **Status:** accepted (2026-12-02), calibrated and checked on the robot.
+- **Context:** open item 8, checking ROS 1's mass and centre of mass. After a tare, the wrist turned
+  through six still poses (flex up and down, forearm roll and wrist roll by about ±90°, with
+  `~/libs/pr2_ft_check.py`): the torque stayed within 0.01 Nm, but the force was off by up to 3.4 N,
+  almost all in z, changing with the orientation. A calibration with ROS 1's model (D50: mass, centre
+  of mass, offsets) hardly changed mass (+6 g) and centre of mass (< 0.5 mm) and left a force residual
+  of 0.74 N, so the model, not its values, was wrong. Fitting the raw force (`/ft/l_gripper_motor`)
+  against the gravity direction with a full 3x3 response fitted to 0.13 N: the sensor's z takes up
+  about a quarter of its x force, and x reads some 7 % low. Not a turned frame (that would give
+  opposite terms in x and z). The user reports the sensor was already this bad in ROS 1, so there is
+  nothing to compare the converted `calibration_coeff` (D48) against.
+- **Decision:**
+  - `l_wrist_ft` takes the force as C f_raw, before the offset and the load model; C is
+    `force_correction` (9 values, row-major) in `l_wrist_ft_params.yaml`, the identity without it
+    (ROS 1's files load unchanged).
+  - With `fit_force_correction: true` (`controllers.yaml`, the default) a calibration fits 18 unknowns
+    (force offset b, the 3x3 response A of the force to gravity, torque offset, m c) instead of 10,
+    from at least four orientations. m = trace(A)/3, C = m A⁻¹, force offset C b. `false` fits ROS
+    1's model.
+  - The torque is not corrected: it fitted to 0.004 Nm.
+- **Alternatives:** compare with ROS 1 (not useful: equally off there); accept the error and tare
+  close to the working pose; correct the 6x6 `calibration_coeff` of the driver (would need raw gauge
+  values and more poses with known loads, not only gravity on the gripper).
+- **Tested:**
+  - unit tests (`test_ft_cleaner.cpp`): a known mixing is undone, three orientations are not enough,
+    the file round trip, and the robot's eight raw measurements fit to < 0.2 N (0.79 N without C);
+  - on the robot: the calibration fitted C = [1.053 -0.001 -0.007; -0.022 0.978 -0.008; 0.236
+    0.041 0.969], mass 1.056 kg, residual 0.12 N and 0.004 Nm. The check after a tare: at most
+    0.39 N in the six poses (before: 3.4 N), torque within 0.01 Nm. Back in the tared pose 0.16 N,
+    so drift and hysteresis are a good part of what is left.
+  - The controller test fails at random on domain 0 of the lab network (a foreign service answer
+    reached the test's client); isolated (`ROS_DOMAIN_ID=77`, `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`)
+    it passes, as before the change.
+- **Refs:** pr2_ethercat_drivers (`ft_cleaner_core`, `ft_cleaner`, `config/l_wrist_ft_params.yaml`,
+  `config/controllers.yaml`), open item 8.
