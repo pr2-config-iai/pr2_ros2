@@ -1,6 +1,6 @@
 # Open items of the ROS 2 port
 
-Collected from [`decisions.md`](decisions.md) (D1 to D63) and the comparison with what ROS 1's
+Collected from [`decisions.md`](decisions.md) (D1 to D64) and the comparison with what ROS 1's
 `robot.launch`, `pr2.launch` and `pr2-c2.launch` (pr2_fixes) start. Strike an item when it is
 done and note where (a D entry or a commit). Open development work that ROS 1 never had (velocity
 feedforward, tuning) is not listed here; it is in D28, D30 and D31.

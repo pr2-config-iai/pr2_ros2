@@ -2395,3 +2395,41 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   mailbox errors and retries. All 32 "Calibration Offset" values are the same as before, and 22
   transmissions use the stored offsets.
 - **Refs:** pr2_ethercat_drivers (ethercat_hardware: `motorconf_read`).
+
+## D64: a sound when the robot is ready, a scream on Ctrl-C
+
+- **Status:** accepted (2026-12-02), heard on the robot (the user's choice of sounds).
+- **Context:** the user wanted to hear when `pr2.launch.py` has brought the robot up and when it stops,
+  in the spirit of an operating system's start and shut down sounds. ROS 1 had nothing like it. The
+  speaker (D62) distorts at full volume: chords and low notes sounded bad, single high notes better,
+  and festival's speech was hard to understand. Cleaning the speech (high-pass, compression, peaks at
+  -4 dBFS against the mixer's +3 dB) made no audible difference, so the distortion is the speaker's.
+- **Decision:**
+  - **Ready:** once every controller has started (the "PR2 is ready" line), `pr2.launch.py` runs
+    `sound_cue.py ready`, which has `sound_play` on c2 play `ready_sound` (default
+    `~/pr2_sounds/ready.wav`) and waits until it has played. Without the file, `sound_play`'s
+    built-in bell (`NEEDS_UNPLUGGING`). No sound when a controller did not start or with
+    `calibrate:=false`.
+  - **Ctrl-C:** `sound.launch.py` (on c2) runs `sound_cue.py on-stop` next to `sound_play`. On SIGINT
+    or SIGTERM it plays a random `.wav` from `sounds/shutdown/` with `aplay`, straight to the speaker,
+    because `sound_play` stops at the same moment. `aplay` is stopped after 3.5 s.
+  - `sound_cues:=false` turns both off (`pr2.launch.py`, `c2.launch.py`, `sound.launch.py`).
+  - **The shut down sounds** are four CC0 screams from Freesound, trimmed to at most 3.2 s, cut below
+    300 Hz, -6 dBFS peak, 24 kHz mono; sources and licenses in `sounds/README.md`.
+  - **The ready sound is not in the repository:** the user's choice is a film music excerpt, which is
+    not free to share. It lives in the shared home on c1 and c2 (9 s, 48 kHz mono).
+- **Alternatives:** synthesized chimes, marimba melodies (the Nokia ringtone, i.e. Tarrega's Gran
+  Vals, "Charge!", Zarathustra, Morning Mood; all public domain, previewed on the speaker), random
+  movie lines spoken by festival (built and heard on the robot, too hard to understand). Not used:
+  recordings from films or commercial sound libraries (the Wilhelm and Howie screams, the Imperial
+  March as a composition, audio taken from YouTube).
+- **Tested:**
+  - offline on c1 (domain 77): the cue script without `sound_play` warns and exits 0; the launch
+    files load with the new arguments;
+  - on the robot with `pr2.launch.py` (the speech version): the line after "PR2 is ready", a scream on
+    Ctrl-C (the user's report);
+  - on c2 with `sound.launch.py` (domain 77): the ready file played and the cue waited for it
+    (12.2 s for the 9 s file), the bell for a missing file, and a scream on SIGINT, after which the
+    launch stopped cleanly in 3.3 s with nothing left. That is close to `pr2b_run.py`'s 4 s stop
+    timeout; after it, only the ssh to c2 is closed, the scream still plays out.
+- **Refs:** pr2_ros2 (`sound_cue.py`, `sound.launch.py`, `pr2.launch.py`, `sounds/`).

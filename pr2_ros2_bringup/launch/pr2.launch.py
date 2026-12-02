@@ -46,7 +46,9 @@
   flashes as soon as a camera uses it (camera_synchronizer_node's projector_mode, as in ROS 1).
 
 Once every spawner has finished, a "PR2 is ready" line says so, or names the controllers that
-did not start.
+did not start. When all started, the speaker plays ready_sound (default ~/pr2_sounds/ready.wav,
+kept outside the repository; without it a bell), and on Ctrl-C a random scream (sounds/shutdown/);
+both with sound and sound_cues (D64).
 
     ros2 launch pr2_ros2_bringup pr2.launch.py
     # one group only, e.g. for velocity_step_test.py:
@@ -91,7 +93,7 @@ FOREARM_TRIGGERS = ['r_forearm_cam_trigger', 'l_forearm_cam_trigger']
 STEREO_TRIGGERS = ['projector_trigger', 'projector_controller', 'head_camera_trigger',
                    'prosilica_inhibit_projector_controller']
 C2_ARGUMENTS = ['hokuyos', 'tilt_laser', 'localization', 'kinect', 'batteries', 'computer_monitor',
-                'sound', 'forearm_cameras', 'stereo_cameras']
+                'sound', 'sound_cues', 'forearm_cameras', 'stereo_cameras']
 
 
 def l_wrist_ft_param_file():
@@ -112,8 +114,9 @@ def launch_file(package, name):
     return PathJoinSubstitution([FindPackageShare(package), 'launch', name])
 
 
-def ready_message(spawners):
-    """One event handler per spawner; after the last one has exited, log whether all succeeded."""
+def ready_message(spawners, ready_actions):
+    """One event handler per spawner; after the last one has exited, log whether all succeeded, and
+    when they all did, also run ready_actions."""
     exit_codes = {}
 
     def on_exit(name):
@@ -123,7 +126,8 @@ def ready_message(spawners):
                 return None
             failed = [n for n in CONTROLLERS if exit_codes.get(n) != 0]
             if not failed:
-                return LogInfo(msg='=== PR2 is ready: all %d controllers are active. ===' % len(CONTROLLERS))
+                return [LogInfo(msg='=== PR2 is ready: all %d controllers are active. ===' % len(CONTROLLERS)),
+                        *ready_actions]
             return LogInfo(msg='=== PR2 is up, but these controllers did not start: %s (see the spawner '
                                'errors above). ===' % ', '.join(failed))
         return handler
@@ -168,10 +172,19 @@ def generate_launch_description():
         condition=start_controllers,
         output='screen')
 
+    # The ready sound, through sound_play on c2 (D64); sound.launch.py there plays the shut down sound.
+    ready_sound = ExecuteProcess(
+        name='ready_sound',
+        cmd=[PathJoinSubstitution([FindPackagePrefix('pr2_ros2_bringup'), 'lib', 'pr2_ros2_bringup', 'sound_cue.py']),
+             'ready', '--sound', LaunchConfiguration('ready_sound')],
+        condition=IfCondition(PythonExpression(["'", LaunchConfiguration('sound'), "'.lower() == 'true' and '",
+                                                LaunchConfiguration('sound_cues'), "'.lower() == 'true'"])),
+        output='screen')
+
     def start_spawners(event, context):
         if event.returncode != 0:
             return LogInfo(msg='Not starting the controllers: no calibration.')
-        return [*ready_message(spawners), *spawners]
+        return [*ready_message(spawners, [ready_sound]), *spawners]
 
     return LaunchDescription([
         DeclareLaunchArgument('commanding_enabled', default_value='true',
@@ -203,6 +216,11 @@ def generate_launch_description():
                               description='Start the NTP, CPU and disk monitors on c1 and c2 (pr2b)'),
         DeclareLaunchArgument('sound', default_value='true',
                               description='Start sound_play (the speaker) on c2 (pr2b)'),
+        DeclareLaunchArgument('sound_cues', default_value='true',
+                              description='With sound: ready_sound when the robot is ready, a random scream on Ctrl-C'),
+        DeclareLaunchArgument('ready_sound', default_value='~/pr2_sounds/ready.wav',
+                              description='With sound_cues: the file played when the robot is ready '
+                                          '(on c2, through sound_play; a bell if it is missing)'),
         DeclareLaunchArgument('prosilica', default_value='false',
                               description='Start the Prosilica camera (off with ROS 1)'),
         DeclareLaunchArgument('forearm_cameras', default_value='false',
