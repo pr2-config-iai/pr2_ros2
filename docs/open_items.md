@@ -16,7 +16,11 @@ Ported and tested offline or only partly on the robot.
    - ~~check the right wrist by eye, then the normal launch with the new offsets and the e-stop
      release~~: done on 2026-12-01 (D47);
    - the back-left caster's offset changed by 1.0 degrees (the others by at most 0.14): compare it again
-     after a calibration without a power cycle (after one the offsets cannot be compared, D68);
+     after a calibration without a power cycle (after one the offsets cannot be compared, D68). The
+     offsets of D68's calibration were not saved before D69's forced one replaced them; D69's are in
+     `~/pr2_offsets_after_force_calibration_2026-12-09.json` (`~/pr2_save_offsets.py <file>`, from
+     `/diagnostics`): compare after the next calibration without a power cycle (`force_calibration:=true`).
+     By eye the casters looked right on 2026-12-09;
    - ~~after a power cycle, a supervised full calibration~~: done on 2026-12-09 with the normal launch
      (D68): 24 motors calibrated, the right wrist right in RViz, all 9 controllers active. The arms were
      without support for 2.2 s (right) and 9.8 s (left) before their controllers started. Fixed in D69
