@@ -20,7 +20,7 @@ install(DIRECTORY config launch maps DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY sounds/shutdown DESTINATION share/${PROJECT_NAME}/sounds FILES_MATCHING PATTERN "*.wav")
 install(FILES sounds/ding.wav DESTINATION share/${PROJECT_NAME}/sounds)
 install(PROGRAMS scripts/pr2_teleop_base.py scripts/pr2_teleop_gripper.py scripts/pr2b_run.py scripts/pr2b_run.sh
-        scripts/kinect_mode_watchdog.py scripts/calibrate_pr2.py scripts/wait_for_calibrated.py scripts/sound_cue.py
+        scripts/kinect_mode_watchdog.py scripts/calibrate_pr2.py scripts/wait_for_calibrated.py scripts/hand_over_controllers.py scripts/sound_cue.py
         DESTINATION lib/${PROJECT_NAME})
 
 ament_package()

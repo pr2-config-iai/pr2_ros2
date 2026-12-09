@@ -13,9 +13,12 @@
   tilt, casters) for the joints the motor boards have no zero offset for, i.e. after a power cycle;
   nothing moves when every joint is calibrated already. calibrate:=false leaves it out (the
   uncalibrated joints' controllers then do not start).
-- The controllers, each with its own spawner (a spawner stops at its first failure, so one
-  uncalibrated joint does not keep the others from starting), started once calibrate_pr2.py has
-  published true on /calibrated, as ROS 1's `spawner --wait-for=calibrated`:
+- The controllers, each loaded and configured by its own spawner (a spawner stops at its first
+  failure, so one uncalibrated joint does not keep the others from starting), once calibrate_pr2.py
+  has published true on /calibrated, as ROS 1's `spawner --wait-for=calibrated`. Then
+  hand_over_controllers.py activates them in one switch, in which calibrate_pr2.py's hold controllers
+  (left active by --keep_holding) are deactivated, so the arms and the torso always have a controller
+  (D69):
   r_arm_velocity_controller, l_arm_velocity_controller, torso_velocity_controller,
   head_velocity_controller (velocity references on /<name>/reference; zero velocity until the
   first one and again 0.2 s after the last one, D40),
@@ -45,8 +48,8 @@
   controllers (D57) and the camera synchronizer (D58); they need commanding_enabled. The projector then
   flashes as soon as a camera uses it (camera_synchronizer_node's projector_mode, as in ROS 1).
 
-Once every spawner has finished, a "PR2 is ready" line says so, or names the controllers that
-did not start. Until then the speaker loops waiting_sound (default ~/pr2_sounds/waiting.wav, elevator
+Once the controllers have been handed over, a "PR2 is ready" line says so, or names the controllers
+that did not start. Until then the speaker loops waiting_sound (default ~/pr2_sounds/waiting.wav, elevator
 music, D67); when all started, an elevator ding-dong (sounds/ding.wav), a short break and ready_sound
 (default ~/pr2_sounds/ready.wav; without it a bell), and when not, it falls silent. Both are kept outside the repository. On Ctrl-C a random
 scream (sounds/shutdown/). All with sound and sound_cues (D64); the music needs start_controllers.
@@ -57,6 +60,8 @@ scream (sounds/shutdown/). All with sound and sound_cues (D64); the music needs 
         commanded_joints:=head_pan_joint,head_tilt_joint max_effort_fraction:=0.6
     # read-only:
     ros2 launch pr2_ros2_bringup pr2.launch.py commanding_enabled:=false start_controllers:=false calibrate:=false
+    # calibrate every joint again at the start, also the calibrated ones (as after a power cycle):
+    ros2 launch pr2_ros2_bringup pr2.launch.py force_calibration:=true
     # recalibrate while running (stops the active controllers and starts them again afterwards):
     ros2 run pr2_ros2_bringup calibrate_pr2.py --recalibrate
     # without c2 (then c2.launch.py can be started there by hand):
@@ -71,7 +76,7 @@ import yaml
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, EmitEvent, ExecuteProcess, IncludeLaunchDescription, LogInfo,
-                            RegisterEventHandler)
+                            OpaqueFunction, RegisterEventHandler)
 from launch.events import matches_action
 from launch.events.process import SignalProcess
 from launch.event_handlers import OnProcessExit
@@ -119,27 +124,55 @@ def launch_file(package, name):
     return PathJoinSubstitution([FindPackageShare(package), 'launch', name])
 
 
-def ready_message(spawners, ready_actions, failed_actions):
-    """One event handler per spawner; after the last one has exited, log whether all succeeded, and
-    run ready_actions when they all did, failed_actions when not."""
+def hand_over(spawners, ready_actions, failed_actions):
+    """One event handler per spawner; after the last one has exited, run hand_over_controllers.py
+    (D69), and after it, log whether all controllers are active, and run ready_actions when they
+    are, failed_actions when not."""
     exit_codes = {}
+    hand_over_process = ExecuteProcess(
+        name='hand_over_controllers',
+        cmd=[PathJoinSubstitution([FindPackagePrefix('pr2_ros2_bringup'), 'lib', 'pr2_ros2_bringup',
+                                   'hand_over_controllers.py']), *CONTROLLERS],
+        output='screen')
+
+    def on_hand_over_exit(event, context):
+        not_loaded = [n for n in CONTROLLERS if exit_codes.get(n) != 0]
+        if event.returncode == 0 and not not_loaded:
+            return [LogInfo(msg='=== PR2 is ready: all %d controllers are active. ===' % len(CONTROLLERS)),
+                    *ready_actions]
+        why = []
+        if not_loaded:
+            why.append('not loaded: %s (see the spawner errors above)' % ', '.join(not_loaded))
+        if event.returncode != 0:
+            why.append('hand_over_controllers.py failed (see its errors above)')
+        return [LogInfo(msg='=== PR2 is up, but not all controllers are active: %s. ===' % '; '.join(why)),
+                *failed_actions]
 
     def on_exit(name):
         def handler(event, context):
             exit_codes[name] = event.returncode
             if len(exit_codes) < len(spawners):
                 return None
-            failed = [n for n in CONTROLLERS if exit_codes.get(n) != 0]
-            if not failed:
-                return [LogInfo(msg='=== PR2 is ready: all %d controllers are active. ===' % len(CONTROLLERS)),
-                        *ready_actions]
-            return [LogInfo(msg='=== PR2 is up, but these controllers did not start: %s (see the spawner '
-                                'errors above). ===' % ', '.join(failed)),
-                    *failed_actions]
+            return [RegisterEventHandler(OnProcessExit(target_action=hand_over_process, on_exit=on_hand_over_exit)),
+                    hand_over_process]
         return handler
 
     return [RegisterEventHandler(OnProcessExit(target_action=spawner, on_exit=on_exit(name)))
             for name, spawner in zip(CONTROLLERS, spawners)]
+
+
+def calibrate_node(context):
+    """calibrate_pr2.py, with calibrate. With the controllers to start, its hold controllers stay
+    active after the calibration until hand_over_controllers.py replaces them (--keep_holding, D69);
+    without, they are stopped at the end as in ROS 1. force_calibration recalibrates every joint."""
+    def true(name):
+        return LaunchConfiguration(name).perform(context).lower() == 'true'
+    if not true('calibrate'):
+        return []
+    arguments = (['--keep_holding'] if true('start_controllers') else []) + \
+        (['--force_calibration'] if true('force_calibration') else [])
+    return [Node(package='pr2_ros2_bringup', executable='calibrate_pr2.py', name='calibrate_pr2', output='screen',
+                 arguments=arguments)]
 
 
 def generate_launch_description():
@@ -159,12 +192,13 @@ def generate_launch_description():
     ]
     start_controllers = IfCondition(LaunchConfiguration('start_controllers'))
     calibrate = LaunchConfiguration('calibrate')
+    # --inactive: hand_over_controllers.py activates them all in one switch (D69).
     spawners = [
         Node(
             package='controller_manager',
             executable='spawner',
             name=f'spawner_{name}',
-            arguments=[name, '--controller-manager', '/controller_manager', '--param-file', controllers_yaml,
+            arguments=[name, '--inactive', '--controller-manager', '/controller_manager', '--param-file', controllers_yaml,
                        *(['--param-file', l_wrist_ft_param_file()] if name == 'l_wrist_ft' else [])],
             output='screen')
         for name in CONTROLLERS
@@ -197,7 +231,7 @@ def generate_launch_description():
     def start_spawners(event, context):
         if event.returncode != 0:
             return [LogInfo(msg='Not starting the controllers: no calibration.'), signal_sound_cues(signal.SIGTERM)]
-        return [*ready_message(spawners, [signal_sound_cues(signal.SIGUSR1)], [signal_sound_cues(signal.SIGTERM)]),
+        return [*hand_over(spawners, [signal_sound_cues(signal.SIGUSR1)], [signal_sound_cues(signal.SIGTERM)]),
                 *spawners]
 
     return LaunchDescription([
@@ -212,6 +246,9 @@ def generate_launch_description():
         DeclareLaunchArgument('calibrate', default_value='true',
                               description='Calibrate the joints that are not calibrated (calibrate_pr2.py) '
                                           'before starting the controllers'),
+        DeclareLaunchArgument('force_calibration', default_value='false',
+                              description='With calibrate: recalibrate every joint, also the calibrated ones '
+                                          '(calibrate_pr2.py --force_calibration)'),
         DeclareLaunchArgument('teleop', default_value='true',
                               description='Start the joystick teleop (base, torso, head and grippers)'),
         DeclareLaunchArgument('hokuyos', default_value='true',
@@ -263,8 +300,7 @@ def generate_launch_description():
                 'commanded_joints': LaunchConfiguration('commanded_joints'),
                 'max_effort_fraction': LaunchConfiguration('max_effort_fraction'),
             }.items()),
-        Node(package='pr2_ros2_bringup', executable='calibrate_pr2.py', name='calibrate_pr2', output='screen',
-             condition=IfCondition(calibrate)),
+        OpaqueFunction(function=calibrate_node),
         sound_cues,
         wait_for_calibrated,
         RegisterEventHandler(OnProcessExit(target_action=wait_for_calibrated, on_exit=start_spawners)),

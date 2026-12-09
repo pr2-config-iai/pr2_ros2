@@ -2577,3 +2577,49 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
     3.2 s after its hold controller stopped (not watched on the robot).
   - The offsets cannot be compared with 2026-12-01's: the power cycle moved the encoders' reference.
 - **Refs:** D1, D47, D60, D63; pr2_ethercat_drivers (`motorconf_read`).
+
+## D69: the hold controllers hand over to the default controllers in one switch
+
+- **Status:** accepted (2026-12-09), tested with mock hardware and on the robot.
+- **Context:** in the calibration of 2026-12-09 (D68) the arms were without a controller for 2.2 s
+  (right) and 9.8 s (left) after the calibration. `calibrate_pr2.py` stops and unloads its hold
+  controllers at the end (as ROS 1), and only then does `pr2.launch.py` start the 9 spawners. Jazzy's
+  spawner takes a file lock (`~/.ros/locks/ros2-control-controller-spawner.lock`) for its whole run, so
+  they run one after the other, about 0.5 to 1 s each (mostly finding the controller manager), in
+  whatever order they get the lock. Starting the arm and torso spawners first would still leave 1 to
+  3 s.
+- **Decision:** the holds stay active until the default controllers replace them in one switch; the
+  controller manager deactivates and activates the controllers of one request in the same control
+  cycle.
+  - `calibrate_pr2.py --keep_holding`: after a complete calibration, the hold controllers (torso and
+    the arms' shoulder pan, elbow flex, upper arm roll and shoulder lift, `<joint>_position_controller`)
+    stay active and loaded. After a failure or Ctrl-C they are stopped as before (D47's hazards are
+    unchanged). Not with `--recalibrate`, which starts the stopped controllers again itself.
+    `pr2.launch.py` passes it only with `start_controllers` (else the holds would stay forever).
+  - The 9 spawners run with `--inactive` (load and configure). Once all have exited,
+    `hand_over_controllers.py` activates every inactive one of them in one STRICT switch and
+    deactivates the active holds of the arm and torso controllers in it, then unloads the holds. If
+    that switch fails, each controller is switched alone with its holds: a hold whose controller did not
+    start stays active and keeps its joint where it is (safer than limp). It exits 1 when one of the 9
+    is not active.
+  - "PR2 is ready" and the ready sound come after the hand-over: all 9 controllers become active
+    together, about 1 to 2 s later than the first used to. Its failure line names the controllers whose
+    spawner failed and whether the hand-over failed.
+  - Alternatives: the arm and torso spawners first (still 1 to 3 s); one spawner for all (one failure
+    stops the rest).
+- **Tested (mock hardware, `mock_components/GenericSystem` on the generated description, joints
+  calibrated, a separate ROS domain), through `pr2.launch.py`'s own `hand_over()` with real spawners:**
+  - 9 holds active, 4 defaults: one switch "Activating [4 defaults]" / "Deactivating [9 holds]",
+    the holds unloaded, "PR2 is ready".
+  - With a conflicting extra controller on `l_forearm_roll_joint` and a controller that does not exist:
+    the switch failed, one at a time: right arm, torso and head took over, the left arm's 4 holds stayed
+    active (warned), "PR2 is up, but not all controllers are active" with both causes.
+  - No holds (no calibration): the defaults are activated.
+- **On the robot (2026-12-09), `pr2.launch.py force_calibration:=true`** (new launch argument:
+  `calibrate_pr2.py --force_calibration`, every joint recalibrated as after a power cycle, without one):
+  the calibration completed in 120 s (the forearm and wrist group warned "taking a long time" for 4 s
+  and finished), the 9 holds were left active and held the arms and the torso for 33 s while the
+  spawners loaded the controllers, then one switch activated the 9 controllers and deactivated the
+  9 holds ("Successfully switched controllers!"), the holds were unloaded, "PR2 is ready: all 9
+  controllers are active". The normal launch without holds is the third mock case and is not repeated.
+- **Refs:** D47, D68; pr2_ros2 (`calibrate_pr2.py`, `hand_over_controllers.py`, `pr2.launch.py`).

@@ -54,6 +54,10 @@ The sequence, the hold positions, the flags, the topics (calibrated, calibration
   (ROS 1 latched it).
 - The controllers are stopped and unloaded by explicit cleanup in the order of ROS 1's
   destructors, not by garbage collection.
+- --keep_holding (new, D69; pr2.launch.py passes it): after a complete calibration the hold
+  controllers stay active and loaded, so the arms and the torso keep a controller until
+  hand_over_controllers.py replaces them with the default controllers in one switch. After a failure
+  or Ctrl-C they are stopped as without it.
 """
 
 import getopt
@@ -85,6 +89,7 @@ hold_position = {'r_shoulder_pan': -0.7, 'l_shoulder_pan': 0.7, 'r_elbow_flex': 
                  'r_shoulder_lift': 1.0, 'l_shoulder_lift': 1.0}
 
 force_calibration = False
+keep_holding = False  # --keep_holding: leave the hold controllers of a complete calibration active
 node = None
 param_files = []
 controller_params = {}  # controller name -> its ros__parameters, from param_files
@@ -231,9 +236,12 @@ class HoldingController:
             node.get_logger().error('Failed to load holding controller for joint %s.' % joint_name)
             raise Exception('Failure to load holding controller')
 
-    def close(self):  # ROS 1 __del__
-        switch([], [get_holding_name(self.joint_name)], STRICT)
-        unload(get_holding_name(self.joint_name))
+    def close(self, keep=False):  # ROS 1 __del__
+        if keep:
+            node.get_logger().info('Leaving %s active' % get_holding_name(self.joint_name))
+        else:
+            switch([], [get_holding_name(self.joint_name)], STRICT)
+            unload(get_holding_name(self.joint_name))
         node.destroy_publisher(self.pub_cmd)
 
     def hold(self, position):
@@ -288,7 +296,7 @@ class CalibrateParallel:
             else:
                 node.get_logger().error('Failed to load calibration for joint %s. Skipping this joint' % j)
 
-    def close(self):  # ROS 1 __del__
+    def close(self, keep_holds=False):  # ROS 1 __del__
         # stop controllers that were started
         if self.started:
             switch([], [get_controller_name(j) for j in self.joints], BEST_EFFORT)
@@ -300,7 +308,7 @@ class CalibrateParallel:
 
         # (ROS 1: then the holding controllers were destroyed with this object)
         for h in self.hold_controllers:
-            h.close()
+            h.close(keep_holds)
         self.hold_controllers = []
 
     def joint_is_calibrated(self, j):
@@ -372,9 +380,9 @@ class CalibrateSequence:
         for s in sequence:
             self.groups.append(CalibrateParallel(s, status))
 
-    def close(self):
+    def close(self, keep_holds=False):
         for g in self.groups:
-            g.close()
+            g.close(keep_holds)
         self.groups = []
 
     def is_calibrated(self):
@@ -395,7 +403,7 @@ class CalibrateSequence:
 
 
 def main():
-    global node, pub_diag, force_calibration, param_files, controller_params
+    global node, pub_diag, force_calibration, keep_holding, param_files, controller_params
     # ROS 1: disable_signals=True, so that the cleanup below runs on Ctrl-C.
     rclpy.init(args=sys.argv, signal_handler_options=SignalHandlerOptions.NO)
     node = rclpy.create_node('calibrate_pr2')
@@ -415,7 +423,8 @@ def main():
         calibration_start_time = now()
 
         # parse options
-        allowed_flags = ['alpha-casters', 'alpha-head', 'alpha2b-head', 'arms=', 'force_calibration', 'recalibrate']
+        allowed_flags = ['alpha-casters', 'alpha-head', 'alpha2b-head', 'arms=', 'force_calibration', 'recalibrate',
+                         'keep_holding']
         opts, args = getopt.gnu_getopt(rclpy.utilities.remove_ros_args(sys.argv), 'h', allowed_flags)
         caster_list = ['caster_fl', 'caster_fr', 'caster_bl', 'caster_br']
         head_list = ['head_pan', 'head_tilt']
@@ -437,6 +446,12 @@ def main():
             elif o == '--recalibrate':
                 recalibrate = True
                 force_calibration = True
+            elif o == '--keep_holding':
+                keep_holding = True
+
+        if recalibrate and keep_holding:
+            print('--keep_holding cannot be used with --recalibrate (it starts the stopped controllers again)')
+            sys.exit(1)
 
         if arms not in ['both', 'none', 'left', 'right', 'auto']:
             print('Arms must be "both", "none", "left", "right", or "auto"')
@@ -572,10 +587,12 @@ def main():
     finally:
         node.get_logger().info('Bringing down calibration node')
 
-        # ROS 1: del arm, gripper, torso, torso_holder, caster, head (their destructors)
+        # ROS 1: del arm, gripper, torso, torso_holder, caster, head (their destructors). With
+        # --keep_holding and a complete calibration, the hold controllers stay active (D69).
+        keep = keep_holding and joints_status and not interrupted
         for s in (arm, gripper, torso, torso_holder, caster, head):
             if s is not None:
-                s.close()
+                s.close(keep)
 
         if not imustatus and not joints_status:
             node.get_logger().error('Both mechanism and IMU calibration failed')

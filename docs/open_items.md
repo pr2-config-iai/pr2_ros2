@@ -1,6 +1,6 @@
 # Open items of the ROS 2 port
 
-Collected from [`decisions.md`](decisions.md) (D1 to D68) and the comparison with what ROS 1's
+Collected from [`decisions.md`](decisions.md) (D1 to D69) and the comparison with what ROS 1's
 `robot.launch`, `pr2.launch` and `pr2-c2.launch` (pr2_fixes) start. Strike an item when it is
 done and note where (a D entry or a commit). Open development work that ROS 1 never had (velocity
 feedforward, tuning) is not listed here; it is in D28, D30 and D31.
@@ -19,7 +19,8 @@ Ported and tested offline or only partly on the robot.
      after a calibration without a power cycle (after one the offsets cannot be compared, D68);
    - ~~after a power cycle, a supervised full calibration~~: done on 2026-12-09 with the normal launch
      (D68): 24 motors calibrated, the right wrist right in RViz, all 9 controllers active. The arms were
-     without support for 2.2 s (right) and 9.8 s (left) before their controllers started: not watched;
+     without support for 2.2 s (right) and 9.8 s (left) before their controllers started. Fixed in D69
+     (the holds are handed over in one switch), tested on the robot with `force_calibration:=true`;
    - an interrupted calibration;
    - `calibrate_pr2.py --recalibrate`: it also stops `joint_state_broadcaster` and starts the
      controllers again after a failure; decide whether to change that first;
