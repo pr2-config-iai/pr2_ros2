@@ -42,10 +42,11 @@
   calibration. Its mass, centre of mass and start offset are in pr2_ros2_control's
   config/l_wrist_ft_params.yaml of the source checkout, which a calibration rewrites: commit it
   afterwards. Without the checkout, the installed copy.
-- Cameras that were off in ROS 1 and are off here: prosilica:=true (prosilica.launch.py, on c1,
-  D55), forearm_cameras:=true and stereo_cameras:=true (on c2 with c2.launch.py, D56, D58). For the
-  latter two, their trigger controllers start here and, for the stereo cameras, the projector
-  controllers (D57) and the camera synchronizer (D58); they need commanding_enabled. The projector then
+- Cameras that were off in ROS 1 and are off here, all on c1: prosilica:=true (prosilica.launch.py,
+  D55), forearm_cameras:=true and stereo_cameras:=true (forearm_cameras.launch.py and
+  stereo_cameras.launch.py, D56, D58, D71). For the latter two, their trigger controllers also
+  start and, for the stereo cameras, the projector controllers (D57) and the camera synchronizer
+  (D58); they need commanding_enabled. The projector then
   flashes as soon as a camera uses it (camera_synchronizer_node's projector_mode, as in ROS 1).
 
 Once the controllers have been handed over, a "PR2 is ready" line says so, or names the controllers
@@ -107,7 +108,7 @@ FOREARM_TRIGGERS = ['r_forearm_cam_trigger', 'l_forearm_cam_trigger']
 STEREO_TRIGGERS = ['projector_trigger', 'projector_controller', 'head_camera_trigger',
                    'prosilica_inhibit_projector_controller']
 C2_ARGUMENTS = ['hokuyos', 'tilt_laser', 'localization', 'kinect', 'batteries', 'computer_monitor',
-                'sound', 'sound_cues', 'forearm_cameras', 'stereo_cameras']
+                'sound', 'sound_cues']
 
 
 def l_wrist_ft_param_file():
@@ -292,9 +293,9 @@ def generate_launch_description():
         DeclareLaunchArgument('prosilica', default_value='false',
                               description='Start the Prosilica camera (off with ROS 1)'),
         DeclareLaunchArgument('forearm_cameras', default_value='false',
-                              description='Start the forearm cameras on c2 (pr2b) and their triggers (off with ROS 1)'),
+                              description='Start the forearm cameras and their triggers (off with ROS 1)'),
         DeclareLaunchArgument('stereo_cameras', default_value='false',
-                              description='Start the stereo cameras on c2 (pr2b), their triggers, the projector '
+                              description='Start the stereo cameras, their triggers, the projector '
                                           'and the synchronizer (off with ROS 1)'),
         IncludeLaunchDescription(launch_file('pr2_ros2_bringup', 'power_board.launch.py')),
         # The battery history of the advanced estimator: ROS 1's /var/ros/power_monitor/power.log on
@@ -349,6 +350,10 @@ def generate_launch_description():
             condition=IfCondition(LaunchConfiguration('localization'))),
         IncludeLaunchDescription(launch_file('pr2_ros2_bringup', 'prosilica.launch.py'),
                                  condition=IfCondition(LaunchConfiguration('prosilica'))),
+        IncludeLaunchDescription(launch_file('pr2_ros2_bringup', 'forearm_cameras.launch.py'),
+                                 condition=IfCondition(LaunchConfiguration('forearm_cameras'))),
+        IncludeLaunchDescription(launch_file('pr2_ros2_bringup', 'stereo_cameras.launch.py'),
+                                 condition=IfCondition(LaunchConfiguration('stereo_cameras'))),
         *trigger_spawners,
         Node(package='pr2_camera_synchronizer', executable='pr2_camera_synchronizer',
              name='camera_synchronizer_node', output='screen',
@@ -365,8 +370,6 @@ def generate_launch_description():
                                                     LaunchConfiguration('kinect'), "'.lower() == 'true' or '",
                                                     LaunchConfiguration('batteries'), "'.lower() == 'true' or '",
                                                     LaunchConfiguration('computer_monitor'), "'.lower() == 'true' or '",
-                                                    LaunchConfiguration('sound'), "'.lower() == 'true' or '",
-                                                    LaunchConfiguration('forearm_cameras'), "'.lower() == 'true' or '",
-                                                    LaunchConfiguration('stereo_cameras'), "'.lower() == 'true'"])),
+                                                    LaunchConfiguration('sound'), "'.lower() == 'true'"])),
             output='screen'),
     ])

@@ -2653,3 +2653,44 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   c2's command line). c2 sees the folders; the five screams were played with `aplay` on c2. Not yet
   heard through a full `pr2.launch.py` start.
 - **Refs:** D64, D67; pr2_ros2 (`sound_cue.py`, `pr2.launch.py`, `sound.launch.py`, `sounds/README.md`).
+
+## D71: The WGE100 cameras are on c1's eth0, and run there
+
+- **Status:** accepted (2026-12-09); supersedes D58's "the cameras and their image processing run on
+  c2" and the 10.69.0.x addresses of D56.
+- **Context:** D56 found no WGE100 on c2's `eth1`. A colleague suspected that the cameras had other
+  addresses. That alone would not hide them: `discover` sends a broadcast that every WGE100 on the
+  segment answers whatever its address, and the `@address` of a camera URL is the address the driver
+  gives the camera, not a filter (`wge100FindByUrl`).
+- **Found on the robot (2026-12-09):** `discover eth0` on c1 (pr2a) found five cameras in each of
+  eight runs, all with the names of the launch files: forearm_r (serial 3001202, 10.68.0.42),
+  narrow_stereo_l (2701200, 10.68.0.43), narrow_stereo_r (2701177, .44), wide_stereo_l (3001201,
+  .45), wide_stereo_r (3001193, .46). So the cameras are on c1's network 10.68.0.0/24 (with the
+  Prosilica and the power board), not on c2's `eth1`. forearm_l never answered `discover`, but
+  10.68.0.41 answered ARP from 00:24:cd:00:02:23, and the driver configured it once as forearm_l
+  (serial 3001109) at that address.
+- **Decision:**
+  - `forearm_cameras.launch.py` and `stereo_cameras.launch.py` default to `camera_interface:=eth0`
+    and give the cameras the addresses they had: forearm_r 10.68.0.42, forearm_l 10.68.0.41 (ROS 1's
+    URLs had them the other way round, on 10.69.0.x; .41 is taken by forearm_l), the stereo cameras
+    .43 to .46 as before.
+  - `pr2.launch.py` includes both on c1 with `forearm_cameras:=true` and `stereo_cameras:=true`;
+    `c2.launch.py` no longer has these arguments, and they no longer start c2 on their own.
+- **Verified on the robot (2026-12-09, `forearm_cameras.launch.py` alone, no triggers):** forearm_r
+  streams `image_raw` at 25.000 Hz (40 ms ± 0.12 ms), 640 wide, with its intrinsics from the camera;
+  `image_rect_color` about 25 Hz. forearm_l: in the first run "Configured camera", then "Error
+  selecting image resolution" and "No cameras matched the URL"; in the second only the latter. No
+  image from it.
+  - The right camera's `image_proc` container segfaulted on Ctrl-C both times (exit -11), after
+    running fine; the left one, without images, did not. Not investigated.
+- **Stereo cameras (same day):** `stereo_cameras.launch.py` stopped at once with "package
+  'stereo_image_proc' not found": `package.xml` declares it, but it was not installed in c1's
+  container. Installed from apt (`ros-jazzy-stereo-image-proc` 5.0.13). Then, alone (no triggers, no
+  projector): all four cameras configured at their addresses on `eth0`, intrinsics loaded from each;
+  the configurators' parameters reopened each camera three or four times in the first 5 s, then it
+  waited, with "More than one second elapsed without receiving any trigger" as expected. No process
+  died.
+- **Not tested:** `pr2.launch.py forearm_cameras:=true` and `stereo_cameras:=true` as a whole (only
+  parsed), so no stereo image yet.
+- **Refs:** D56, D58; pr2_ros2 (`forearm_cameras.launch.py`, `stereo_cameras.launch.py`,
+  `pr2.launch.py`, `c2.launch.py`), wge100_driver (`discover`).

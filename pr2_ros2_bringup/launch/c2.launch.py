@@ -3,8 +3,7 @@
 pr2.launch.py on c1 starts this through pr2b_run.py (D35); by hand, in c2's container:
 
     ros2 launch pr2_ros2_bringup c2.launch.py [hokuyos:=true] [tilt_laser:=false] [localization:=true] [kinect:=true] \\
-        [batteries:=true] [computer_monitor:=true] [sound:=true] [sound_cues:=true] [forearm_cameras:=false] \\
-        [stereo_cameras:=false]
+        [batteries:=true] [computer_monitor:=true] [sound:=true] [sound_cues:=true]
 
 - hokuyos.launch.py: the base laser (and the tilt laser with tilt_laser:=true).
 - localization.launch.py: map server and amcl (D36), as IAI's ROS 1 amcl ran on c2.
@@ -12,8 +11,8 @@ pr2.launch.py on c1 starts this through pr2b_run.py (D35); by hand, in c2's cont
 - batteries.launch.py: the battery servers (ocean_server, D38).
 - computer_monitor.launch.py: c2's NTP, CPU and disk monitors (pr2_computer_monitor, D44).
 - sound.launch.py: the speaker (sound_play, D62), and with sound_cues a random scream when it stops (D64).
-- forearm_cameras.launch.py and stereo_cameras.launch.py: the WGE100 cameras, off by default as in
-  ROS 1 (D56, D58).
+
+The WGE100 cameras are not here: they are on c1's network and pr2.launch.py starts them (D71).
 """
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
@@ -39,10 +38,6 @@ def generate_launch_description():
         DeclareLaunchArgument('sound', default_value='true', description='Start sound_play (the speaker)'),
         DeclareLaunchArgument('sound_cues', default_value='true',
                               description='With sound: play a random scream when this launch stops'),
-        DeclareLaunchArgument('forearm_cameras', default_value='false',
-                              description='Start the forearm cameras (off with ROS 1)'),
-        DeclareLaunchArgument('stereo_cameras', default_value='false',
-                              description='Start the wide and narrow stereo cameras (off with ROS 1)'),
         IncludeLaunchDescription(launch_file('hokuyos.launch.py'),
                                  launch_arguments={'tilt_laser': LaunchConfiguration('tilt_laser')}.items(),
                                  condition=IfCondition(LaunchConfiguration('hokuyos'))),
@@ -58,8 +53,4 @@ def generate_launch_description():
         IncludeLaunchDescription(launch_file('sound.launch.py'),
                                  launch_arguments={'sound_cues': LaunchConfiguration('sound_cues')}.items(),
                                  condition=IfCondition(LaunchConfiguration('sound'))),
-        IncludeLaunchDescription(launch_file('forearm_cameras.launch.py'),
-                                 condition=IfCondition(LaunchConfiguration('forearm_cameras'))),
-        IncludeLaunchDescription(launch_file('stereo_cameras.launch.py'),
-                                 condition=IfCondition(LaunchConfiguration('stereo_cameras'))),
     ])

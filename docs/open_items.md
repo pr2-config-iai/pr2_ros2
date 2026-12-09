@@ -1,6 +1,6 @@
 # Open items of the ROS 2 port
 
-Collected from [`decisions.md`](decisions.md) (D1 to D69) and the comparison with what ROS 1's
+Collected from [`decisions.md`](decisions.md) (D1 to D71) and the comparison with what ROS 1's
 `robot.launch`, `pr2.launch` and `pr2-c2.launch` (pr2_fixes) start. Strike an item when it is
 done and note where (a D entry or a commit). Open development work that ROS 1 never had (velocity
 feedforward, tuning) is not listed here; it is in D28, D30 and D31.
@@ -119,13 +119,11 @@ Ported and tested offline or only partly on the robot.
      added since then.
 10. **Forearm and stereo cameras, triggers, projector (D56 to D58).** With `forearm_cameras:=true`
     the trigger controllers are active on the robot, and the right one switches its output (D57).
-    **No WGE100 camera was found** (D56), so there are no images yet:
-    - On the robot, check that the cameras have power and which switch and port they are cabled to.
-      c2's `eth1` is on the same network as its `eth0`. Then run `discover <interface>`
-      (wge100_camera) on the computer that is connected to them. If that is not c2's `eth1`, change
-      `camera_interface`, and if it is c1, also where the launch files run.
-    - `forearm_cameras:=true`: images from both cameras.
-    - c2's container needs `ros-jazzy-stereo-image-proc` for the stereo cameras.
+    The cameras are on c1's `eth0` and run there now (D71); forearm_r streams at 25 Hz.
+    - forearm_l (10.68.0.41) answers ARP but `discover` rarely, and gave no image: check its cable
+      and connector in the forearm, then `discover eth0` on c1.
+    - `pr2.launch.py forearm_cameras:=true`: images from both cameras, with the triggers.
+    - The right `image_proc` container segfaults on Ctrl-C (D71).
     - `stereo_cameras:=true`, **with nobody looking into the projector**: images, disparity and
       points, stamps from the trigger, and the projector. It must go off when its controller stops
       and work again after a motor release (D26).

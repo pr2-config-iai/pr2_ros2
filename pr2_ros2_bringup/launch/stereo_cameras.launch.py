@@ -1,13 +1,12 @@
 """The wide and narrow stereo cameras (WGE100), port of ROS 1's dualstereo_camera.launch.
 
-Runs on c2, which has an address on 10.69.0.x (no camera was found there yet, D56). Off by
-default, as in ROS 1. The cameras are triggered through EtherCAT: pr2.launch.py starts the trigger
-and projector controllers and the camera synchronizer on c1. Without them there are no images. By
-hand, in c2's container:
+Runs on c1, whose eth0 (10.68.0.1) is on the cameras' network (D71). Off by default, as in ROS 1. The cameras are triggered through EtherCAT: pr2.launch.py starts the trigger
+and projector controllers and the camera synchronizer on c1. Without them there are no images.
+pr2.launch.py stereo_cameras:=true starts all of it. By hand, in c1's container:
 
-    ros2 launch pr2_ros2_bringup stereo_cameras.launch.py [camera_interface:=eth1]
+    ros2 launch pr2_ros2_bringup stereo_cameras.launch.py [camera_interface:=eth0]
 
-camera_interface is the network interface in the camera URLs: "lan1" in ROS 1, now eth1 on c2. The
+camera_interface is the network interface in the camera URLs: "lan1" in ROS 1, now eth0 on c1. The
 topics are ROS 1's: /wide_stereo, /narrow_stereo and, for the narrow cameras' images with the
 projector, /narrow_stereo_textured, each with left, right and stereo_image_proc's disparity and
 points2.
@@ -66,13 +65,13 @@ def stereo_proc(namespace):
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument('camera_interface', default_value='eth1',
+        DeclareLaunchArgument('camera_interface', default_value='eth0',
                               description="Network interface of the cameras' network"),
-        camera('wide_stereo', 'left', '10.69.0.45', 'wide_stereo'),
-        camera('wide_stereo', 'right', '10.69.0.46', 'wide_stereo'),
+        camera('wide_stereo', 'left', '10.68.0.45', 'wide_stereo'),
+        camera('wide_stereo', 'right', '10.68.0.46', 'wide_stereo'),
         both('wide_stereo', rotate_180=True),
-        camera('narrow_stereo', 'left', '10.69.0.43', 'narrow_stereo_textured'),
-        camera('narrow_stereo', 'right', '10.69.0.44', 'narrow_stereo_textured'),
+        camera('narrow_stereo', 'left', '10.68.0.43', 'narrow_stereo_textured'),
+        camera('narrow_stereo', 'right', '10.68.0.44', 'narrow_stereo_textured'),
         both('narrow_stereo'),
         *stereo_proc('wide_stereo'),
         *stereo_proc('narrow_stereo'),

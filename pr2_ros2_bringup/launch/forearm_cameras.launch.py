@@ -1,12 +1,13 @@
 """The forearm cameras (WGE100), port of ROS 1's r_forearm_cam.launch and l_forearm_cam.launch.
 
-Runs on c2, which has an address on 10.69.0.x (no camera was found there yet, D56). Off by
-default, as in ROS 1. The trigger controllers are started by pr2.launch.py on c1. By hand, in c2's
+Runs on c1, whose eth0 (10.68.0.1) is on the cameras' network (D71). Off by default, as in ROS 1.
+pr2.launch.py forearm_cameras:=true starts it with the trigger controllers. By hand, in c1's
 container:
 
-    ros2 launch pr2_ros2_bringup forearm_cameras.launch.py [camera_interface:=eth1]
+    ros2 launch pr2_ros2_bringup forearm_cameras.launch.py [camera_interface:=eth0]
 
-camera_interface is the network interface in the camera URLs: "lan1" in ROS 1, now eth1 on c2. The
+camera_interface is the network interface in the camera URLs: "lan1" in ROS 1, now eth0 on c1. The
+driver gives each camera the address in its URL; these are the ones the cameras had (D71). The
 topics are ROS 1's (/r_forearm_cam/image_raw, ..., image_proc's in the same namespaces).
 """
 from launch import LaunchDescription
@@ -39,8 +40,8 @@ def forearm_camera(side, address, rotate_180):
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument('camera_interface', default_value='eth1',
+        DeclareLaunchArgument('camera_interface', default_value='eth0',
                               description="Network interface of the cameras' network"),
-        *forearm_camera('r', '10.69.0.41', False),
-        *forearm_camera('l', '10.69.0.42', True),
+        *forearm_camera('r', '10.68.0.42', False),
+        *forearm_camera('l', '10.68.0.41', True),
     ])
