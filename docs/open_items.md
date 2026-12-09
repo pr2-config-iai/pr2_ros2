@@ -1,6 +1,6 @@
 # Open items of the ROS 2 port
 
-Collected from [`decisions.md`](decisions.md) (D1 to D67) and the comparison with what ROS 1's
+Collected from [`decisions.md`](decisions.md) (D1 to D68) and the comparison with what ROS 1's
 `robot.launch`, `pr2.launch` and `pr2-c2.launch` (pr2_fixes) start. Strike an item when it is
 done and note where (a D entry or a commit). Open development work that ROS 1 never had (velocity
 feedforward, tuning) is not listed here; it is in D28, D30 and D31.
@@ -16,11 +16,10 @@ Ported and tested offline or only partly on the robot.
    - ~~check the right wrist by eye, then the normal launch with the new offsets and the e-stop
      release~~: done on 2026-12-01 (D47);
    - the back-left caster's offset changed by 1.0 degrees (the others by at most 0.14): compare it again
-     after the next calibration;
-   - after a power cycle, a supervised full calibration: at the next power cycle that is needed anyway
-     (the user's choice, 2026-12-01). The normal launch then starts it by itself: clear the space and
-     keep someone at the e-stop. Watch whether the arms go limp before the default controllers start.
-     Until a calibration fails, the wrist fix is taken to work;
+     after a calibration without a power cycle (after one the offsets cannot be compared, D68);
+   - ~~after a power cycle, a supervised full calibration~~: done on 2026-12-09 with the normal launch
+     (D68): 24 motors calibrated, the right wrist right in RViz, all 9 controllers active. The arms were
+     without support for 2.2 s (right) and 9.8 s (left) before their controllers started: not watched;
    - an interrupted calibration;
    - `calibrate_pr2.py --recalibrate`: it also stops `joint_state_broadcaster` and starts the
      controllers again after a failure; decide whether to change that first;
@@ -128,7 +127,8 @@ Ported and tested offline or only partly on the robot.
 11. ~~**Prosilica from `pr2.launch.py` (D55).**~~ Done on 2026-11-28 (D55).
 12. ~~**Kinect 2 (D59).**~~ Dropped (D66): the robot has no Kinect 2 any more.
 13. ~~**EEPROM backup with `motorconf_read` (D60).**~~ Dropped (D63): the dump fails on the robot.
-    **Do not run `motorconf_read --dump`.** There is no EEPROM backup.
+    **Do not run `motorconf_read --dump`.** A backup was made on 2026-12-09 with a probe that reads in
+    OP (D68): `~/pr2_eeprom_dump_2026-12-09_after_spare/`.
 14. ~~**Speaker (D62).**~~ Done on 2026-12-02 (D62): started by `pr2.launch.py`; speech, the built-in
     sounds 2 to 5, a loop and its stop, and two action goals were heard, the goals `SUCCEEDED`, and
     nothing was left on c2 after Ctrl-C. At volume 1.0 only after the speaker's mixer on c2 was raised
@@ -155,10 +155,11 @@ What ROS 1 ran on the robot that ROS 2 does not have yet. ROS 1's trajectory con
 4. **`runtime_logger`.** ROS 1 recorded `/diagnostics` and `/motor_trace/*` to `/hwlog`.
 5. **Tools:**
    - ~~**`motorconf`**~~: dropped (D63). Reading (`motorconf_read`, D60) does not work on the robot and
-     writing is not ported. If a board has to be replaced, there is ROS 1's `motorconf` (built in
-     pr2_fixes, not tried for this port). It writes to the EEPROM, has the `-p` bug (D60) and takes no
-     interface lock, so stop both drivers first. There is no backup to restore from. `-U` after `-p`
-     should write the missing CRC, but it rewrites the heating config of **all** boards it recognizes.
+     writing is not ported. To replace a board, use ROS 1's `motorconf` through the host's loader, as
+     done for the back-right caster wheel on 2026-12-09 (D68, with the command). It writes to the
+     EEPROM, has the `-p` bug (D60) and takes no interface lock, so stop both drivers first. The backup
+     (D68) can be compared, but no tool writes it back. `-U` after `-p` should write the missing CRC,
+     but it rewrites the heating config of **all** boards it recognizes.
    - `fingertip_pressure` (D4): not ported.
 6. **Cameras:**
    - the Orbbec (`2bc5:0402`) on c2 and the Astra in the robot description (ROS 1's `add-astra`

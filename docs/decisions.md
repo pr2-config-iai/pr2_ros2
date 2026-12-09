@@ -2387,7 +2387,7 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   probably need OP. OP does not write to the EEPROM, and the driver uses it at every start, but the
   boards can accept motor commands in it. It is not worth that: the backup is only needed for
   writing, and ROS 1's `motorconf` is still on the robot.
-- **Consequences:** there is no EEPROM backup. The code of `motorconf_read` stays as it is; do not run
+- **Consequences:** there is no EEPROM backup (since 2026-12-09 there is one, read in OP: D68). The code of `motorconf_read` stays as it is; do not run
   `--dump`. ROS 1's `motorconf` is not a safe replacement for it: it also goes to OP, calls the
   boards' `initialize()` and can write to the EEPROM, with the problems listed in D60.
 - **After the failed dump (2026-12-01, read-only launch, no power cycle):** the driver started
@@ -2520,3 +2520,60 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   (exit after 0.4 s, `sound_play` diagnostics: 0 sounds playing). The launch's `SignalProcess` to an
   `ExecuteProcess` with a dummy process. Not yet a full `pr2.launch.py` start.
 - **Refs:** D64; pr2_ros2 (`sound_cue.py`, `pr2.launch.py`, `sounds/README.md`).
+
+## D68: a broken WG05 replaced with the spare; first calibration after a power cycle
+
+- **Status:** done (2026-12-09).
+- **Context:** after a power cycle the driver stopped at "Unable to initialize slave #2, product
+  code: 6805005, revision: 100794646, serial: 2245" ("Unable to load configuration information").
+  ROS 1 had seen the same on 2026-11-25. Slave index i is ring position i: #2 is the WG05 of
+  `br_caster_r_wheel_motor`. Unplugging the back-right caster removed exactly serials 2245, 2230
+  (`br_caster_l_wheel_motor`) and 3214 (`br_caster_rotation_motor`), 37 devices became 34.
+- **Diagnosis (probes linked against the driver, no driver running):**
+  - The ESC was fine: OP, no link or RX errors. #3 and #4 answered their mailbox.
+  - The board's FPGA took the mailbox request but never answered it (watched 3 s, 5 times; the driver
+    waits 100 ms). Its process data had a junk encoder value (`0x7F7F7F6D`) and an erratic timestamp,
+    while packet count, supply voltage and temperature looked normal.
+  - It stayed so over power cycles and a replug. A board fault, not a timeout: longer waits do not help.
+- **EEPROM backup (contradicts D63's "there is no EEPROM backup"):** pages 4093 (heating config),
+  4094 (board config) and 4095 (actuator info) of every board, each read twice and equal, read in OP
+  as the driver does (the cause of D63's failure was SAFEOP), saved in `motorconf::saveDump`'s format,
+  so `motorconf_read --compare DIR` reads them:
+  - `~/pr2_eeprom_dump_2026-12-09/`: before the swap, 32 boards (not the broken one);
+  - `~/pr2_eeprom_dump_2026-12-09_after_spare/`: after it, all 33.
+  - The probes (`mbx_probe` config and name per board, `mbx_probe2` ESC registers, `pd_probe` process
+    data, `eeprom_dump DIR`) are kept in `~/pr2_ethercat_probes/`, outside the repository: they open
+    the driver's classes with `#define private public`. Build with `cmake -S . -B build` in the Jazzy
+    environment and run with `pr2-rt ./build/<probe>`.
+  - **What the dump shows:** all caster boards carry motor `236672` (not `236672-caster-a2`), and their
+    actuator info equals `actuators.conf`. **Every board's heating config has an invalid CRC**, as
+    `motorconf -p` leaves it (D60): the robot has always run without the heating model.
+- **Decision:** the spare WG05 (serial 3965, firmware 1.22 like all WG05, PCB rev D, blank actuator
+  EEPROM) went in the same place with the same cables and EtherCAT direction; the ring order stayed.
+  Programmed with ROS 1's `motorconf -p -d 2 -n br_caster_r_wheel_motor` (default motor `236672`,
+  board `wg005`): the same as its siblings, with the same missing heating CRC. **Not `-U`**, which
+  rewrites the heating config of all boards.
+  - `distrobox-host-exec` does not work (D1). `motorconf` runs in the container through the host's
+    dynamic loader, `pr2-rt` gives the raw socket. No driver may run (it takes no interface lock):
+    ```
+    H=/run/host; pr2-rt $H/usr/lib/x86_64-linux-gnu/ld-2.31.so \
+      --library-path $H/opt/ros/noetic/lib:$H/opt/ros/noetic/lib/x86_64-linux-gnu:$H/usr/lib/x86_64-linux-gnu:$H/lib/x86_64-linux-gnu \
+      $H/opt/ros/noetic/lib/ethercat_hardware/motorconf -i ecat0 \
+      -a $H/opt/ros/noetic/share/ethercat_hardware/actuators.conf -p -d <N> -n <name>
+    ```
+    Check `-d` with `mbx_probe` first: a wrong one overwrites another board, and no tool writes a
+    backup back.
+  - **Verified:** a new dump: the spare's heating page is byte-identical to #3's, its actuator page
+    differs in 5 bytes (`r`/`l` and the CRC); `--compare` reports only the invalid heating CRC, as for
+    every board; the pages of the 32 other boards are byte-identical to the backup.
+- **First calibration after a power cycle (D47 case 2), normal `pr2.launch.py`:** EtherCAT initialized
+  all 37 devices; the IMU calibrated in 15 s, then "Calibration on hold" until the e-stop release.
+  From the release it took about 108 s (the log's 167 s include the hold), without "stuck" or "falling
+  edge" messages and without overruns. `/calibrated` true; 24 motors "Calibrated by controller" (the 8
+  caster wheel motors have no calibration), as on 2026-12-01. The right wrist looked right in RViz (the
+  user). All 9 controllers became active by themselves.
+  - Gap without support: the arms' shoulder lift hold controllers stopped at the end, the right arm
+    controller became active 2.2 s later and the left arm 9.8 s later; the torso's velocity controller
+    3.2 s after its hold controller stopped (not watched on the robot).
+  - The offsets cannot be compared with 2026-12-01's: the power cycle moved the encoders' reference.
+- **Refs:** D1, D47, D60, D63; pr2_ethercat_drivers (`motorconf_read`).
