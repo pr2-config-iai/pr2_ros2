@@ -234,7 +234,7 @@ the robot.
 | Joystick | base, grippers, head and torso, verified (D32, D33, D61) |
 | Prosilica | verified, 2448x2050 at 2 Hz (D55) |
 | Forearm cameras | on c1's `eth0`. forearm_r streams at 25 Hz, forearm_l gives no image yet (D71) |
-| Stereo cameras, projector | ported, tested offline only (D58, D71) |
+| Stereo cameras, projector | verified on the robot: images, disparity, the projector including off and motor release. Point clouds not yet checked (D58, D71) |
 | Kinect 2, motorconf | dropped (D63, D66) |
 | Orbbec/Astra | not started |
 

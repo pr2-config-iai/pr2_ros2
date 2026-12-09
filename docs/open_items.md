@@ -123,10 +123,11 @@ Ported and tested offline or only partly on the robot.
     - forearm_l (10.68.0.41) answers ARP but `discover` rarely, and gave no image: check its cable
       and connector in the forearm, then `discover eth0` on c1.
     - `pr2.launch.py forearm_cameras:=true`: images from both cameras, with the triggers.
-    - The right `image_proc` container segfaults on Ctrl-C (D71).
-    - `stereo_cameras:=true`, **with nobody looking into the projector**: images, disparity and
-      points, stamps from the trigger, and the projector. It must go off when its controller stops
-      and work again after a motor release (D26).
+    - The right `image_proc` container and `wide_stereo_proc` segfault on Ctrl-C (D71).
+    - ~~`stereo_cameras:=true`: images, disparity and the projector, which goes off when its
+      controller stops and works again after a motor release (D26)~~: done on 2026-12-09 (D71).
+      Still to check: the point clouds, and the stamps from the trigger. **Nobody may look into the
+      projector.**
 11. ~~**Prosilica from `pr2.launch.py` (D55).**~~ Done on 2026-11-28 (D55).
 12. ~~**Kinect 2 (D59).**~~ Dropped (D66): the robot has no Kinect 2 any more.
 13. ~~**EEPROM backup with `motorconf_read` (D60).**~~ Dropped (D63): the dump fails on the robot.

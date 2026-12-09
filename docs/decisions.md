@@ -2690,7 +2690,13 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   the configurators' parameters reopened each camera three or four times in the first 5 s, then it
   waited, with "More than one second elapsed without receiving any trigger" as expected. No process
   died.
-- **Not tested:** `pr2.launch.py forearm_cameras:=true` and `stereo_cameras:=true` as a whole (only
-  parsed), so no stereo image yet.
+- **Verified on the robot (2026-12-09, `pr2.launch.py stereo_cameras:=true`):** all 9 controllers
+  became active, and the launch ran for about 22 minutes. Images and disparity came from the stereo
+  cameras, and the projector flashed. It went off when its controller stopped, and it worked again
+  after a motor release (D26).
+  - On Ctrl-C the `wide_stereo_proc` container segfaulted (exit -11), like the right forearm camera's
+    `image_proc` container above. Not investigated.
+- **Not tested:** the stereo point clouds, and `pr2.launch.py forearm_cameras:=true` as a whole
+  (only parsed).
 - **Refs:** D56, D58; pr2_ros2 (`forearm_cameras.launch.py`, `stereo_cameras.launch.py`,
   `pr2.launch.py`, `c2.launch.py`), wge100_driver (`discover`).
