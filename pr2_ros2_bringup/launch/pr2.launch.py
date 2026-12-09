@@ -46,9 +46,10 @@
   flashes as soon as a camera uses it (camera_synchronizer_node's projector_mode, as in ROS 1).
 
 Once every spawner has finished, a "PR2 is ready" line says so, or names the controllers that
-did not start. When all started, the speaker plays ready_sound (default ~/pr2_sounds/ready.wav,
-kept outside the repository; without it a bell), and on Ctrl-C a random scream (sounds/shutdown/);
-both with sound and sound_cues (D64).
+did not start. Until then the speaker loops waiting_sound (default ~/pr2_sounds/waiting.wav, elevator
+music, D67); when all started, an elevator ding-dong (sounds/ding.wav), a short break and ready_sound
+(default ~/pr2_sounds/ready.wav; without it a bell), and when not, it falls silent. Both are kept outside the repository. On Ctrl-C a random
+scream (sounds/shutdown/). All with sound and sound_cues (D64); the music needs start_controllers.
 
     ros2 launch pr2_ros2_bringup pr2.launch.py
     # one group only, e.g. for velocity_step_test.py:
@@ -63,12 +64,16 @@ both with sound and sound_cues (D64).
         computer_monitor:=false sound:=false
 """
 import os
+import signal
 import tempfile
 
 import yaml
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, LogInfo, RegisterEventHandler
+from launch.actions import (DeclareLaunchArgument, EmitEvent, ExecuteProcess, IncludeLaunchDescription, LogInfo,
+                            RegisterEventHandler)
+from launch.events import matches_action
+from launch.events.process import SignalProcess
 from launch.event_handlers import OnProcessExit
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
@@ -114,9 +119,9 @@ def launch_file(package, name):
     return PathJoinSubstitution([FindPackageShare(package), 'launch', name])
 
 
-def ready_message(spawners, ready_actions):
+def ready_message(spawners, ready_actions, failed_actions):
     """One event handler per spawner; after the last one has exited, log whether all succeeded, and
-    when they all did, also run ready_actions."""
+    run ready_actions when they all did, failed_actions when not."""
     exit_codes = {}
 
     def on_exit(name):
@@ -128,8 +133,9 @@ def ready_message(spawners, ready_actions):
             if not failed:
                 return [LogInfo(msg='=== PR2 is ready: all %d controllers are active. ===' % len(CONTROLLERS)),
                         *ready_actions]
-            return LogInfo(msg='=== PR2 is up, but these controllers did not start: %s (see the spawner '
-                               'errors above). ===' % ', '.join(failed))
+            return [LogInfo(msg='=== PR2 is up, but these controllers did not start: %s (see the spawner '
+                                'errors above). ===' % ', '.join(failed)),
+                    *failed_actions]
         return handler
 
     return [RegisterEventHandler(OnProcessExit(target_action=spawner, on_exit=on_exit(name)))
@@ -172,19 +178,27 @@ def generate_launch_description():
         condition=start_controllers,
         output='screen')
 
-    # The ready sound, through sound_play on c2 (D64); sound.launch.py there plays the shut down sound.
-    ready_sound = ExecuteProcess(
-        name='ready_sound',
+    # The waiting music and then the ready sound, through sound_play on c2 (D64, D67): sound_cue.py
+    # loops waiting_sound from the start; SIGUSR1 has it play ready_sound in its place, SIGTERM stops
+    # it. Not with start_controllers:=false, which never gets ready. sound.launch.py on c2 plays the
+    # shut down sound.
+    sound_cues = ExecuteProcess(
+        name='sound_cues',
         cmd=[PathJoinSubstitution([FindPackagePrefix('pr2_ros2_bringup'), 'lib', 'pr2_ros2_bringup', 'sound_cue.py']),
-             'ready', '--sound', LaunchConfiguration('ready_sound')],
-        condition=IfCondition(PythonExpression(["'", LaunchConfiguration('sound'), "'.lower() == 'true' and '",
-                                                LaunchConfiguration('sound_cues'), "'.lower() == 'true'"])),
+             'waiting', '--sound', LaunchConfiguration('waiting_sound'), '--ready', LaunchConfiguration('ready_sound')],
+        condition=IfCondition(PythonExpression([
+            "all(v.lower() == 'true' for v in ['", LaunchConfiguration('sound'), "', '",
+            LaunchConfiguration('sound_cues'), "', '", LaunchConfiguration('start_controllers'), "'])"])),
         output='screen')
+
+    def signal_sound_cues(signum):
+        return EmitEvent(event=SignalProcess(signal_number=signum, process_matcher=matches_action(sound_cues)))
 
     def start_spawners(event, context):
         if event.returncode != 0:
-            return LogInfo(msg='Not starting the controllers: no calibration.')
-        return [*ready_message(spawners, [ready_sound]), *spawners]
+            return [LogInfo(msg='Not starting the controllers: no calibration.'), signal_sound_cues(signal.SIGTERM)]
+        return [*ready_message(spawners, [signal_sound_cues(signal.SIGUSR1)], [signal_sound_cues(signal.SIGTERM)]),
+                *spawners]
 
     return LaunchDescription([
         DeclareLaunchArgument('commanding_enabled', default_value='true',
@@ -217,10 +231,14 @@ def generate_launch_description():
         DeclareLaunchArgument('sound', default_value='true',
                               description='Start sound_play (the speaker) on c2 (pr2b)'),
         DeclareLaunchArgument('sound_cues', default_value='true',
-                              description='With sound: ready_sound when the robot is ready, a random scream on Ctrl-C'),
+                              description='With sound: waiting_sound until the robot is ready, then ready_sound; '
+                                          'a random scream on Ctrl-C'),
         DeclareLaunchArgument('ready_sound', default_value='~/pr2_sounds/ready.wav',
                               description='With sound_cues: the file played when the robot is ready '
                                           '(on c2, through sound_play; a bell if it is missing)'),
+        DeclareLaunchArgument('waiting_sound', default_value='~/pr2_sounds/waiting.wav',
+                              description='With sound_cues: the file looped until the robot is ready '
+                                          '(on c2, through sound_play; silence if it is missing)'),
         DeclareLaunchArgument('prosilica', default_value='false',
                               description='Start the Prosilica camera (off with ROS 1)'),
         DeclareLaunchArgument('forearm_cameras', default_value='false',
@@ -247,6 +265,7 @@ def generate_launch_description():
             }.items()),
         Node(package='pr2_ros2_bringup', executable='calibrate_pr2.py', name='calibrate_pr2', output='screen',
              condition=IfCondition(calibrate)),
+        sound_cues,
         wait_for_calibrated,
         RegisterEventHandler(OnProcessExit(target_action=wait_for_calibrated, on_exit=start_spawners)),
         IncludeLaunchDescription(launch_file('pr2_ros2_bringup', 'grippers.launch.py'), condition=start_controllers),

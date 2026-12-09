@@ -2485,3 +2485,38 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
 - **Consequences:** open item 12 is dropped. The URDF's `head_mount_kinect2_*` frames (iai_pr2)
   stay; nothing uses them.
 - **Refs:** D59; pr2_ros2 (`kinect2.launch.py` in the history before this change).
+
+## D67: elevator music while the robot comes up
+
+- **Status:** accepted (2026-12-03), heard against the running robot's `sound_play`.
+- **Context:** the user wanted waiting music in a loop until the robot is ready, then an elevator's
+  arrival ding, a short break and the ready sound (D64).
+- **Decision:**
+  - `pr2.launch.py` starts `sound_cue.py waiting` at once. It waits for `sound_play` (as long as it
+    takes, since c2 comes up over ssh) and loops `waiting_sound` (default `~/pr2_sounds/waiting.wav`)
+    at volume 0.5 with a `PLAY_START` goal.
+  - On "PR2 is ready" the launch sends it SIGUSR1: it plays `sounds/ding.wav`, waits 0.8 s and plays
+    `ready_sound` as before. `sound_play` plays one sound at a time (`stopall()` per goal), so the
+    ding ends the loop. When a controller did not
+    start, or there is no calibration, the launch sends SIGTERM: it sends a `PLAY_STOP` goal for the
+    file and exits. Ctrl-C (SIGINT) does the same. A looping goal succeeds at once in `sound_play`
+    (as in ROS 1), so cancelling it would not stop the loop.
+  - Only with `sound`, `sound_cues` and `start_controllers` (without the controllers the robot never
+    gets ready). `waiting_sound:=<file>` picks another file; a missing file means no music.
+  - **The music:** Kevin MacLeod, "Local Forecast - Elevator" (incompetech.com, **CC BY 4.0**:
+    credit "Local Forecast - Elevator" Kevin MacLeod (incompetech.com), Licensed under Creative
+    Commons: By Attribution 4.0 License), downloaded on 2026-12-03 as MP3 and converted on c2 with
+    GStreamer to 24 kHz mono 16-bit WAV, high-passed at 250 Hz for the speaker (189 s, 9 MB). Kept
+    next to the ready sound in the shared home, not in the repository (its size).
+  - **The ding** is synthesized (`sounds/make_ding.py`, in the repository): a ding-dong of two bell
+    tones with inharmonic partials, E6 (1318.5 Hz) and 0.45 s later C6 (1046.5 Hz), the first stopped
+    in 40 ms when the second starts, soft overtones, 2.2 s, -12 dBFS peak, 24 kHz mono. The user chose
+    it on the robot from a single C6 bell, a short A6 ping, the ding-dong and a soft G5 bell; the first
+    ding-dong (tones overlapping, brighter, -6 dBFS) was partly overdriven, of three cleaner versions
+    the one without overlap, soft and at -12 dBFS was best.
+- **Tested:** on the robot, against the running launch's `sound_play` (domain 1): the loop started;
+  SIGUSR1 played the ready sound in its place (the cue ended 9.3 s later), and with the ding:
+  ding, 2.7 s later the ready sound, the cue ended 12 s after SIGUSR1; SIGTERM stopped the loop
+  (exit after 0.4 s, `sound_play` diagnostics: 0 sounds playing). The launch's `SignalProcess` to an
+  `ExecuteProcess` with a dummy process. Not yet a full `pr2.launch.py` start.
+- **Refs:** D64; pr2_ros2 (`sound_cue.py`, `pr2.launch.py`, `sounds/README.md`).

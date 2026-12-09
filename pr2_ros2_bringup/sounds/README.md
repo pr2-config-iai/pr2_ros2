@@ -19,3 +19,13 @@ Do not add film, music or sound library recordings here (the Wilhelm or Howie sc
 they are not free to share. The ready sound is such a file, so it is not in the repository:
 `pr2.launch.py ready_sound:=<file>`, by default `~/pr2_sounds/ready.wav`, and without it
 sound_play's built-in bell.
+
+The waiting music (D67), looped by `pr2.launch.py` until the robot is ready, is also kept outside
+the repository, for its size: `waiting_sound:=<file>`, by default `~/pr2_sounds/waiting.wav`, and
+without it no music. It is "Local Forecast - Elevator" by Kevin MacLeod (incompetech.com), licensed
+under Creative Commons: By Attribution 4.0 (credit it when it is played in public recordings),
+converted to 24 kHz mono and high-passed at 250 Hz.
+
+`ding.wav` (D67): the elevator's arrival ding-dong before the ready sound, synthesized by
+`make_ding.py` (`python3 make_ding.py ding.wav`), so free like the code. Overlapping tones, bright
+overtones or a level near full scale overdrive the speaker; the script's defaults avoid them.
