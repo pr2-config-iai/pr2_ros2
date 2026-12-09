@@ -2623,3 +2623,33 @@ Status values: **accepted**, **open** (still being discussed), **superseded by D
   9 holds ("Successfully switched controllers!"), the holds were unloaded, "PR2 is ready: all 9
   controllers are active". The normal launch without holds is the third mock case and is not repeated.
 - **Refs:** D47, D68; pr2_ros2 (`calibrate_pr2.py`, `hand_over_controllers.py`, `pr2.launch.py`).
+
+## D70: the launch's sounds in one folder, a subfolder per cue
+
+- **Status:** accepted (2026-12-09), tested off the robot.
+- **Context:** the sounds were in three places: the waiting music and the ready sound in
+  `~/pr2_sounds/` (D64, D67), the ding and the screams in the repository's `sounds/`, installed to the
+  package's share folder. The user wanted them all in one folder in the home directory, by cue.
+- **Decision:**
+  - `~/pr2_sounds/waiting/`, `ding/`, `ready/` and `shutdown/` (with a README.md). The existing files
+    were moved there; the ding and the screams were copied from the repository.
+  - Every sound argument takes a file or a folder; of a folder, `sound_cue.py` draws one file at random
+    each time (hidden files and `.md` left out; for `shutdown/` only `.wav`, which `aplay` needs). An
+    empty folder silences the cue (the ready cue falls back to the bell, as before).
+  - Launch arguments: `pr2.launch.py waiting_sound`, `ready_sound` and the new `ding_sound` (defaults
+    `~/pr2_sounds/<cue>`), `sound.launch.py shutdown_sound` (default `~/pr2_sounds/shutdown`); `sound_cue.py
+    on-stop --sounds`. The home is shared with c2 and `pr2b_run.py` passes `HOME`, so `~` is the same
+    there.
+  - The repository keeps the free sounds, `make_ding.py` and their licenses in `sounds/`, as the
+    originals; they are no longer installed.
+  - Added on the same day: the Wilhelm scream to `shutdown/` (the fifth scream of the original
+    session, CC0 on Freesound, `sounds/README.md`), and the Windows XP start up sound to `ready/`
+    (not free, home only).
+  - `pr2.launch.py silent:=true`: no cue at all, here and on c2 (it passes `sound_cues:=False` to
+    `c2.launch.py`); `sound_play` still starts. Same as `sound_cues:=false`, under a name to remember.
+- **Tested:** `sound_cue.py`'s choice from each folder, a missing path and an empty folder; `on-stop`
+  with a folder (exits 0 when `aplay` fails or there is no `.wav`); both launch files' arguments;
+  `silent` and `sound_cues` evaluated through the launch description (the cue process's condition and
+  c2's command line). c2 sees the folders; the five screams were played with `aplay` on c2. Not yet
+  heard through a full `pr2.launch.py` start.
+- **Refs:** D64, D67; pr2_ros2 (`sound_cue.py`, `pr2.launch.py`, `sound.launch.py`, `sounds/README.md`).

@@ -1,32 +1,35 @@
 #!/usr/bin/env python3
 """Plays the launch's sound cues on the speaker (D64).
 
-    sound_cue.py ready [--sound ~/pr2_sounds/ready.wav] [--timeout 30]
-        Plays the file through sound_play (the action /sound_play, on c2) and waits until it has
-        played; without the file, sound_play's built-in bell (NEEDS_UNPLUGGING). pr2.launch.py runs
-        this once all controllers have started. The file stays outside the repository (it need not
-        be free to share); the home directory is shared, so c2 finds it at the same path. Any format
+All sounds live in ~/pr2_sounds/, one folder per cue (waiting/, ding/, ready/, shutdown/; see its
+README.md). Every --sound, --ready, --ding and --sounds takes a file or a folder: of a folder, one
+file is drawn at random each time, so a file dropped into the folder joins the draw and an empty
+folder silences the cue. They stay outside the repository (they need not be free to share); the
+home directory is shared, so c2 finds them at the same path.
+
+    sound_cue.py ready [--sound ~/pr2_sounds/ready] [--timeout 30]
+        Plays the sound through sound_play (the action /sound_play, on c2) and waits until it has
+        played; without one, sound_play's built-in bell (NEEDS_UNPLUGGING). Any format
         sound_play's GStreamer can decode.
 
-    sound_cue.py waiting [--sound ~/pr2_sounds/waiting.wav] [--ready ~/pr2_sounds/ready.wav]
-                         [--ding sounds/ding.wav] [--pause 0.8] [--volume 0.5] [--timeout 30]
+    sound_cue.py waiting [--sound ~/pr2_sounds/waiting] [--ready ~/pr2_sounds/ready]
+                         [--ding ~/pr2_sounds/ding] [--pause 0.8] [--volume 0.5] [--timeout 30]
         Loops --sound through sound_play while the robot comes up, then on SIGUSR1 plays --ding (the
         elevator has arrived), waits --pause seconds and plays --ready as `ready` does: sound_play
         plays one sound at a time, so the ding ends the loop. On
         SIGINT or SIGTERM it stops the loop and exits. (A looping goal succeeds at once and the loop
         goes on, as in ROS 1, so it is stopped with a PLAY_STOP goal, not by cancelling.) pr2.launch.py starts this at once and sends
         SIGUSR1 once all controllers have started, SIGTERM when they did not. Waits for sound_play as
-        long as it takes (c2 comes up over ssh). Without the --sound file, only the ready sound.
+        long as it takes (c2 comes up over ssh). Without a --sound, only the ready sound.
 
-    sound_cue.py on-stop [--device default:CARD=Speaker]
-        Waits for SIGINT or SIGTERM, then plays one .wav, at random, from sounds/shutdown/ with
+    sound_cue.py on-stop [--sounds ~/pr2_sounds/shutdown] [--device default:CARD=Speaker]
+        Waits for SIGINT or SIGTERM, then plays one .wav, at random, from --sounds with
         aplay, straight to the speaker, and exits. sound.launch.py runs this next to sound_play: on
         Ctrl-C, sound_play stops too, so this does not go through it.
 
 A missing sound_play, speaker, aplay or sound is reported and skipped: a cue never stops the launch.
 """
 import argparse
-import glob
 import os
 import random
 import signal
@@ -35,15 +38,26 @@ import sys
 import threading
 import time
 
-from ament_index_python.packages import get_package_share_directory
-
-PACKAGE = 'pr2_ros2_bringup'
+SOUNDS = '~/pr2_sounds'
 # Below pr2b_run.py's stop timeout (4 s), with the longest sound (3.2 s, sounds/README.md) inside it.
 APLAY_TIMEOUT = 3.5
 
 
-def share(*parts):
-    return os.path.join(get_package_share_directory(PACKAGE), *parts)
+def candidates(path, suffix=''):
+    """The files of a sound argument: the file itself, or the files of the folder (hidden files and
+    .md left out, only *suffix if given)."""
+    path = os.path.abspath(os.path.expanduser(path))
+    if os.path.isdir(path):
+        return sorted(os.path.join(path, f) for f in os.listdir(path)
+                      if not f.startswith('.') and not f.endswith('.md') and f.endswith(suffix)
+                      and os.path.isfile(os.path.join(path, f)))
+    return [path] if os.path.isfile(path) else []
+
+
+def pick(path, suffix=''):
+    """One file of a sound argument, at random; the path itself if there is none (reported missing)."""
+    files = candidates(path, suffix)
+    return random.choice(files) if files else os.path.abspath(os.path.expanduser(path))
 
 
 def sound_request(sound, command, volume):
@@ -88,7 +102,7 @@ def play_ready(node, client, sound, timeout, stop=None, what='the ready sound'):
 
 def ready(sound, timeout):
     """Plays the ready sound, or the built-in bell without it, through sound_play's action."""
-    sound = os.path.abspath(os.path.expanduser(sound))
+    sound = pick(sound)
     import rclpy
     from rclpy.action import ActionClient
     from sound_play_msgs.action import SoundRequest as SoundRequestAction
@@ -112,9 +126,7 @@ def ready(sound, timeout):
 def waiting(sound, ready_sound, ding, pause, volume, timeout):
     """Loops the waiting sound until SIGUSR1 (then the ding, a pause and the ready sound) or
     SIGINT/SIGTERM (then silence)."""
-    sound = os.path.abspath(os.path.expanduser(sound))
-    ready_sound = os.path.abspath(os.path.expanduser(ready_sound))
-    ding = os.path.abspath(os.path.expanduser(ding or share('sounds', 'ding.wav')))
+    sound, ready_sound, ding = pick(sound), pick(ready_sound), pick(ding)
     is_ready, stop = threading.Event(), threading.Event()
     signal.signal(signal.SIGUSR1, lambda *_: is_ready.set())
     for signum in (signal.SIGINT, signal.SIGTERM):
@@ -161,14 +173,14 @@ def waiting(sound, ready_sound, ding, pause, volume, timeout):
         rclpy.try_shutdown()
 
 
-def on_stop(device):
+def on_stop(sounds_path, device):
     """Blocks until SIGINT or SIGTERM, then plays a random shut down sound with aplay."""
     stop = threading.Event()
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, lambda *_: stop.set())
-    sounds = sorted(glob.glob(share('sounds', 'shutdown', '*.wav')))
+    sounds = candidates(sounds_path, '.wav')  # aplay plays WAV only
     if not sounds:
-        print(f"sound_cue: no shut down sounds in {share('sounds', 'shutdown')}", file=sys.stderr)
+        print(f'sound_cue: no shut down sounds (.wav) in {sounds_path}', file=sys.stderr)
     while not stop.wait(1.0):
         pass
     if not sounds:
@@ -184,23 +196,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     sub = parser.add_subparsers(dest='mode', required=True)
     r = sub.add_parser('ready', help='play the ready sound now, through sound_play')
-    r.add_argument('--sound', default='~/pr2_sounds/ready.wav', help='file (default: %(default)s)')
+    r.add_argument('--sound', default=SOUNDS + '/ready', help='file or folder (default: %(default)s)')
     r.add_argument('--timeout', type=float, default=30.0, help='seconds to wait for sound_play and the sound')
     w = sub.add_parser('waiting', help='loop a sound until SIGUSR1, then play the ready sound')
-    w.add_argument('--sound', default='~/pr2_sounds/waiting.wav', help='looped file (default: %(default)s)')
-    w.add_argument('--ready', default='~/pr2_sounds/ready.wav', help='ready file (default: %(default)s)')
-    w.add_argument('--ding', default='', help='played when ready, before --ready (default: sounds/ding.wav)')
+    w.add_argument('--sound', default=SOUNDS + '/waiting', help='looped file or folder (default: %(default)s)')
+    w.add_argument('--ready', default=SOUNDS + '/ready', help='ready file or folder (default: %(default)s)')
+    w.add_argument('--ding', default=SOUNDS + '/ding', help='played when ready, before --ready (default: %(default)s)')
     w.add_argument('--pause', type=float, default=0.8, help='seconds between the ding and --ready (default: %(default)s)')
     w.add_argument('--volume', type=float, default=0.5, help='volume of the loop, 0 to 1 (default: %(default)s)')
     w.add_argument('--timeout', type=float, default=30.0, help='seconds to wait for a goal and the ready sound')
     s = sub.add_parser('on-stop', help='play a random shut down sound on SIGINT or SIGTERM, with aplay')
+    s.add_argument('--sounds', default=SOUNDS + '/shutdown', help='.wav file or folder (default: %(default)s)')
     s.add_argument('--device', default='default:CARD=Speaker', help='ALSA device (aplay -L)')
     args = parser.parse_args()
     if args.mode == 'ready':
         return ready(args.sound, args.timeout)
     if args.mode == 'waiting':
         return waiting(args.sound, args.ready, args.ding, args.pause, args.volume, args.timeout)
-    return on_stop(args.device)
+    return on_stop(args.sounds, args.device)
 
 
 if __name__ == '__main__':

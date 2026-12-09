@@ -49,15 +49,19 @@
   flashes as soon as a camera uses it (camera_synchronizer_node's projector_mode, as in ROS 1).
 
 Once the controllers have been handed over, a "PR2 is ready" line says so, or names the controllers
-that did not start. Until then the speaker loops waiting_sound (default ~/pr2_sounds/waiting.wav, elevator
-music, D67); when all started, an elevator ding-dong (sounds/ding.wav), a short break and ready_sound
-(default ~/pr2_sounds/ready.wav; without it a bell), and when not, it falls silent. Both are kept outside the repository. On Ctrl-C a random
-scream (sounds/shutdown/). All with sound and sound_cues (D64); the music needs start_controllers.
+that did not start. Until then the speaker loops waiting_sound (elevator music, D67); when all
+started, ding_sound (an elevator ding-dong), a short break and ready_sound (without one a bell), and
+when not, it falls silent. On Ctrl-C a random scream. All with sound and sound_cues (D64); the music
+needs start_controllers. The sounds are in ~/pr2_sounds/, a folder per cue (waiting/, ding/, ready/,
+shutdown/), outside the repository; of each folder one file is drawn at random (D70). silent:=true
+turns all of them off (sound_play still starts, for say.py and the like).
 
     ros2 launch pr2_ros2_bringup pr2.launch.py
     # one group only, e.g. for velocity_step_test.py:
     ros2 launch pr2_ros2_bringup pr2.launch.py start_controllers:=false teleop:=false calibrate:=false \\
         commanded_joints:=head_pan_joint,head_tilt_joint max_effort_fraction:=0.6
+    # without the music, the ding, the ready sound and the scream:
+    ros2 launch pr2_ros2_bringup pr2.launch.py silent:=true
     # read-only:
     ros2 launch pr2_ros2_bringup pr2.launch.py commanding_enabled:=false start_controllers:=false calibrate:=false
     # calibrate every joint again at the start, also the calibrated ones (as after a power cycle):
@@ -216,13 +220,17 @@ def generate_launch_description():
     # loops waiting_sound from the start; SIGUSR1 has it play ready_sound in its place, SIGTERM stops
     # it. Not with start_controllers:=false, which never gets ready. sound.launch.py on c2 plays the
     # shut down sound.
+    # sound_cues, unless silent: for the cues here and on c2.
+    cues = PythonExpression(["'", LaunchConfiguration('sound_cues'), "'.lower() == 'true' and '",
+                             LaunchConfiguration('silent'), "'.lower() != 'true'"])
     sound_cues = ExecuteProcess(
         name='sound_cues',
         cmd=[PathJoinSubstitution([FindPackagePrefix('pr2_ros2_bringup'), 'lib', 'pr2_ros2_bringup', 'sound_cue.py']),
-             'waiting', '--sound', LaunchConfiguration('waiting_sound'), '--ready', LaunchConfiguration('ready_sound')],
+             'waiting', '--sound', LaunchConfiguration('waiting_sound'), '--ready', LaunchConfiguration('ready_sound'),
+             '--ding', LaunchConfiguration('ding_sound')],
         condition=IfCondition(PythonExpression([
             "all(v.lower() == 'true' for v in ['", LaunchConfiguration('sound'), "', '",
-            LaunchConfiguration('sound_cues'), "', '", LaunchConfiguration('start_controllers'), "'])"])),
+            cues, "', '", LaunchConfiguration('start_controllers'), "'])"])),
         output='screen')
 
     def signal_sound_cues(signum):
@@ -270,12 +278,17 @@ def generate_launch_description():
         DeclareLaunchArgument('sound_cues', default_value='true',
                               description='With sound: waiting_sound until the robot is ready, then ready_sound; '
                                           'a random scream on Ctrl-C'),
-        DeclareLaunchArgument('ready_sound', default_value='~/pr2_sounds/ready.wav',
-                              description='With sound_cues: the file played when the robot is ready '
-                                          '(on c2, through sound_play; a bell if it is missing)'),
-        DeclareLaunchArgument('waiting_sound', default_value='~/pr2_sounds/waiting.wav',
-                              description='With sound_cues: the file looped until the robot is ready '
-                                          '(on c2, through sound_play; silence if it is missing)'),
+        DeclareLaunchArgument('silent', default_value='false',
+                              description='No sound cues at all (as sound_cues:=false; sound_play still starts)'),
+        DeclareLaunchArgument('ready_sound', default_value='~/pr2_sounds/ready',
+                              description='With sound_cues: the file, or a random file of the folder, played '
+                                          'when the robot is ready (on c2, through sound_play; a bell without one)'),
+        DeclareLaunchArgument('ding_sound', default_value='~/pr2_sounds/ding',
+                              description='With sound_cues: the file, or a random file of the folder, played '
+                                          'before ready_sound (on c2, through sound_play; nothing without one)'),
+        DeclareLaunchArgument('waiting_sound', default_value='~/pr2_sounds/waiting',
+                              description='With sound_cues: the file, or a random file of the folder, looped '
+                                          'until the robot is ready (on c2, through sound_play; silence without one)'),
         DeclareLaunchArgument('prosilica', default_value='false',
                               description='Start the Prosilica camera (off with ROS 1)'),
         DeclareLaunchArgument('forearm_cameras', default_value='false',
@@ -345,7 +358,8 @@ def generate_launch_description():
             name='pr2b',
             cmd=[PathJoinSubstitution([FindPackagePrefix('pr2_ros2_bringup'), 'lib', 'pr2_ros2_bringup', 'pr2b_run.py']),
                  '--', 'ros2', 'launch', 'pr2_ros2_bringup', 'c2.launch.py',
-                 *[[name + ':=', LaunchConfiguration(name)] for name in C2_ARGUMENTS]],
+                 *[[name + ':=', cues if name == 'sound_cues' else LaunchConfiguration(name)]
+                   for name in C2_ARGUMENTS]],
             condition=IfCondition(PythonExpression(["'", LaunchConfiguration('hokuyos'), "'.lower() == 'true' or '",
                                                     LaunchConfiguration('localization'), "'.lower() == 'true' or '",
                                                     LaunchConfiguration('kinect'), "'.lower() == 'true' or '",
