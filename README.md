@@ -1,60 +1,60 @@
 # pr2_ros2
 
-Workspace-level repository for porting the IAI PR2 from ROS 1 Noetic to ROS 2 Jazzy.
+The ROS 2 Jazzy setup of the IAI PR2, ported from ROS 1 Noetic. This repository is the
+workspace-level repository:
 
-- [`pr2_ros2.repos`](pr2_ros2.repos): the repositories and branches that make up the ROS 2 workspace.
-- [`docs/decisions.md`](docs/decisions.md): the decisions we make along the way and why.
-- [`pr2_ros2_bringup`](pr2_ros2_bringup): launch files and config for the robot (so far: the Hokuyo
-  lasers, the power board, diagnostics and dashboard aggregation, the computer monitors, the
-  controllers and teleop).
+- [`pr2_ros2.repos`](pr2_ros2.repos): the repositories and branches that make up the workspace (our
+  forks in `pr2-config-iai`, branch `ros-jazzy-main` each, D2).
+- [`pr2_ros2_bringup`](pr2_ros2_bringup): the launch files, configuration, map and helper scripts
+  that bring up the robot.
+- [`scripts/distrobox_env.bash`](scripts/distrobox_env.bash): the shell environment for the ROS 2
+  containers.
+- [`docs/decisions.md`](docs/decisions.md): every decision of the port and why (D1, D2, ... are
+  cited throughout).
+- [`docs/open_items.md`](docs/open_items.md): what is still to test on the robot and what is still
+  to port.
 
-## Running
+## Overview
 
-On c1, in a container shell, one launch file starts everything that runs there (D34): the power
-board (with the e-stop auto restart), the diagnostic and dashboard aggregators, the motor chain
-with commanding enabled for every joint that has a controller (effort fraction 1.0), the arm,
-torso, head, base, odometry and gripper controllers, the gripper action servers and the joystick
-teleop, the odometry filter, the computer monitors (D44), and, over ssh on c2, the base Hokuyo
-(D35), map server and amcl (D36), the head Kinect (D37), the battery servers (D38), c2's
-computer monitors and the speaker (D62). It logs `PR2 is ready` once every controller is
-active; the motors stay halted until the e-stop is released.
+ROS 1 stays installed on both robot computers. ROS 2 runs next to it in a container on each one
+(D1). The home directory is shared, so both containers use the same workspace.
 
-```bash
-ros2 launch pr2_ros2_bringup pr2.launch.py
-ros2 launch pr2_ros2_bringup pr2.launch.py start_controllers:=false teleop:=false \
-    commanded_joints:=head_pan_joint,head_tilt_joint max_effort_fraction:=0.6   # one group, for tests
-ros2 launch pr2_ros2_bringup pr2.launch.py commanding_enabled:=false start_controllers:=false  # read-only
-ros2 launch pr2_ros2_bringup pr2.launch.py hokuyos:=false localization:=false kinect:=false \
-    batteries:=false computer_monitor:=false sound:=false  # without c2
-ros2 launch pr2_ros2_bringup pr2.launch.py prosilica:=true    # cameras that are off by default, also
-                                                              # forearm_cameras and stereo_cameras
-ros2 launch pr2_ros2_bringup pr2.launch.py -s                 # all arguments
-```
+| Machine | Container | What runs there |
+|---|---|---|
+| c1 (`pr2a`) | distrobox `ubuntu2404` (Ubuntu 24.04) | EtherCAT motor chain under ros2_control (1 kHz realtime loop), calibration, all controllers, gripper actions, joystick, power board, torso IMU, EKF, diagnostics, computer monitor, Prosilica, forearm and stereo cameras |
+| c2 (`pr2b`) | `ubuntu2404b` (docker, started over ssh) | base Hokuyo (and the tilt Hokuyo), map server and amcl, head Kinect, battery servers, computer monitor, speaker |
+| any other computer | | dashboard, RViz, your own nodes: they need `ROS_DOMAIN_ID=1` |
 
-The Hokuyos are on c2, in the container `ubuntu2404b`; `pr2.launch.py` starts `c2.launch.py` there
-(Hokuyos, map server, amcl, head Kinect, speaker, ...) through ssh (`pr2b_run.py`). By hand, with `hokuyos:=false
-localization:=false kinect:=false` on c1: `ros2 launch pr2_ros2_bringup c2.launch.py` on c2. The
-Kinect publishes under `/kinect_head` (ROS 1's topics); its 9.8 MB point clouds reach c1 at about
-3 Hz only, so use the images across machines (D37). Localization: set
-the initial pose with RViz's "2D Pose Estimate"; RViz's Map display needs Durability Policy
-Transient Local (D36). The dashboard runs anywhere: `ros2 run rqt_pr2_dashboard rqt_pr2_dashboard`.
+On c1, one launch file starts everything, c2's part included (D34, D35).
 
-The motor chain under ros2_control lives in `pr2_ethercat_drivers/pr2_ros2_control`; see its README.
+The robot is in ROS domain 1 and discovery covers the subnet (D25), so the robot is kept apart from
+the other ROS 2 machines on the network, which use domain 0.
 
 ## Setup
 
-ROS 2 runs in a distrobox container on c1 (pr2a), next to ROS 1 on the host (decision D1), and in
-one on c2 (pr2b), `ubuntu2404b`, for the Hokuyos (D35; it needs `ros-jazzy-urg-node`, `ros-jazzy-nav2-amcl`,
-`ros-jazzy-nav2-map-server`, `ros-jazzy-nav2-lifecycle-manager`, `libfreenect-dev`,
-`ros-jazzy-camera-info-manager`, `ros-jazzy-image-proc`, `ros-jazzy-depth-image-proc`,
-`ros-jazzy-image-transport-plugins`, `ros-jazzy-stereo-image-proc` for the stereo cameras (D58), and ssh from c1 to `pr2b` without a
-prompt). c1's container needs `ros-jazzy-robot-localization`; both need `sysstat` and
-`ntpsec-ntpdate` for the computer monitors (D44). For the speaker, c2's container needs the packages
-listed in D62 and its user in the group `audio` (`sudo usermod -aG audio ease`). Both use the same workspace, since the home directory is shared.
+c1 and c2 are already set up. These steps are for a new or recreated container.
 
-`~/.bashrc` is shared with the host, and distrobox copies the host's environment into the
-container. To get a clean Jazzy environment with the workspace in container shells (decisions D13,
-D16), add this at the end of `~/.bashrc`, adjusting the path to the workspace:
+### 1. Containers
+
+- **c1:** a distrobox container `ubuntu2404`
+  (`distrobox create --name ubuntu2404 --image ubuntu:24.04`) with ROS 2 Jazzy
+  (`ros-jazzy-desktop` from the ROS apt repository), `vcstool`,
+  `python3-rosdep` and `python3-colcon-common-extensions`. The realtime loop gets its capabilities
+  from a setuid launcher, which is installed in step 4 (D11).
+- **c2:** a container `ubuntu2404b` with the same packages. `pr2.launch.py` starts it and runs its
+  part there through `ssh pr2b docker exec` (D35). This needs:
+  - ssh from c1 to `pr2b` with a key and no prompt (BatchMode);
+  - the container's user in the group `audio`, for the speaker: `sudo usermod -aG audio ease`, in
+    the container (D62).
+
+  After c2 boots, the container can come up with a read-only `/home`, because docker started before
+  the NFS mount. Fix: `distrobox stop ubuntu2404b` (D35).
+
+### 2. Shell environment
+
+`~/.bashrc` is shared with the host, and distrobox copies the host's environment into the container.
+For a clean Jazzy environment with the workspace and domain 1 in container shells (D13, D15, D16,
+D25), add this at the end of `~/.bashrc`. Adjust the path to the workspace:
 
 ```bash
 if [ -n "$CONTAINER_ID" ] && [ -f ~/workspace/ros2_ws/src/pr2_ros2/scripts/distrobox_env.bash ]; then
@@ -62,44 +62,180 @@ if [ -n "$CONTAINER_ID" ] && [ -f ~/workspace/ros2_ws/src/pr2_ros2/scripts/distr
 fi
 ```
 
-Host-only lines that fail in the container, such as sourcing ROS 1, are best wrapped in
-`if [ -z "$CONTAINER_ID" ]; then ... fi`. (Already done on c1.) Then, in a new container shell:
+Wrap host-only lines that fail in the container, such as sourcing ROS 1, in
+`if [ -z "$CONTAINER_ID" ]; then ... fi`. This is already done on c1.
+
+### 3. Workspace
+
+In a new container shell:
 
 ```bash
 mkdir -p ~/workspace/ros2_ws/src && cd ~/workspace/ros2_ws/src
 git clone -b ros-jazzy-main https://github.com/pr2-config-iai/pr2_ros2.git
 vcs import < pr2_ros2/pr2_ros2.repos
 cd ~/workspace/ros2_ws
-rosdep install --from-paths src --ignore-src -y
+rosdep install --from-paths src --ignore-src -y     # in both containers
 colcon build
-src/pr2_ethercat_drivers/pr2_ros2_control/tools/install_pr2_rt.sh   # once: realtime launcher (D11), needs sudo
 ```
+
+Run `rosdep install` in **both** containers: each one needs the dependencies of what runs there.
+`rosdep` installs most of them. Check these in particular:
+
+- c1: `ros-jazzy-robot-localization`, `ros-jazzy-stereo-image-proc` (stereo cameras, D71);
+- c2: `ros-jazzy-urg-node`, `ros-jazzy-nav2-amcl`, `ros-jazzy-nav2-map-server`,
+  `ros-jazzy-nav2-lifecycle-manager`, `libfreenect-dev`, `ros-jazzy-camera-info-manager`,
+  `ros-jazzy-image-proc`, `ros-jazzy-depth-image-proc`, `ros-jazzy-image-transport-plugins`, and the
+  speaker's `festival`, `festvox-kallpc16k` and the GStreamer packages listed in D62;
+- both: `sysstat` and `ntpsec-ntpdate`, for the computer monitors (D44).
+
+Build on one machine only. The build is shared through the home directory.
+
+### 4. Realtime launcher (c1, once per container)
+
+```bash
+~/workspace/ros2_ws/src/pr2_ethercat_drivers/pr2_ros2_control/tools/install_pr2_rt.sh   # needs sudo
+```
+
+This installs `pr2-rt`/`pr2-rt-exec`, which give the realtime loop `CAP_NET_RAW`, `CAP_IPC_LOCK` and
+`CAP_SYS_NICE` without `setcap` after each build (D11).
+
+### 5. Sounds (optional)
+
+The launch plays its sounds from `~/pr2_sounds/`, with a folder per cue: `waiting/` (elevator music
+until the robot is ready), `ding/`, `ready/` and `shutdown/` (a scream on Ctrl-C). It draws one file
+at random from each folder (D64, D67, D70). The free sounds are in
+[`pr2_ros2_bringup/sounds`](pr2_ros2_bringup/sounds). See its README for what to copy where. A
+missing folder means no sound for that cue (the ready cue falls back to a bell).
+
+### Another computer (dashboard, RViz)
+
+You only need Jazzy, a build of the packages you use (for the dashboard: `rqt_pr2_dashboard`,
+`pr2_msgs` and `pr2_power_board`), and:
+
+```bash
+export ROS_DOMAIN_ID=1
+```
+
+After changing it, run `ros2 daemon stop` once.
+
+## Usage
+
+### Starting the robot
+
+On c1, in a container shell (`distrobox enter ubuntu2404`):
+
+```bash
+ros2 launch pr2_ros2_bringup pr2.launch.py
+```
+
+What happens:
+
+1. The motor chain comes up read-only and halted. Power board, diagnostics, IMU, EKF and c2's part
+   start too. The speaker plays elevator music.
+2. `calibrate_pr2.py` calibrates the joints whose motor boards have no offset, which is the case
+   only after a power cycle. Otherwise nothing moves (D47). **After a power cycle the arms, torso,
+   head and casters move:** keep the space around the robot clear.
+3. The controllers are loaded and take over from the calibration's hold controllers in one switch
+   (D69).
+4. The log prints `PR2 is ready`, or names the controllers that did not start. Then a ding plays,
+   followed by the ready sound.
+5. The motors stay halted until the **e-stop is released**. Releasing it switches the breakers on,
+   restarts the controllers and resets the motors (D18, D26).
+
+Ctrl-C stops everything, c2's part included.
+
+Before releasing the e-stop after the arms were moved by hand, check that every joint is inside its
+soft limits. Otherwise the safety code pushes it back hard (`~/pr2_limit_check.py` on c1;
+open_items 9).
+
+### Common variants
+
+```bash
+ros2 launch pr2_ros2_bringup pr2.launch.py -s                         # all arguments
+ros2 launch pr2_ros2_bringup pr2.launch.py silent:=true               # no sound cues
+ros2 launch pr2_ros2_bringup pr2.launch.py prosilica:=true            # Prosilica (off by default)
+ros2 launch pr2_ros2_bringup pr2.launch.py forearm_cameras:=true      # forearm cameras and triggers
+ros2 launch pr2_ros2_bringup pr2.launch.py stereo_cameras:=true       # stereo cameras, projector (do not look into it)
+ros2 launch pr2_ros2_bringup pr2.launch.py force_calibration:=true    # calibrate even if the boards have offsets
+ros2 launch pr2_ros2_bringup pr2.launch.py commanding_enabled:=false start_controllers:=false   # read-only
+ros2 launch pr2_ros2_bringup pr2.launch.py start_controllers:=false teleop:=false \
+    commanded_joints:=head_pan_joint,head_tilt_joint max_effort_fraction:=0.6       # one group, for tests
+ros2 launch pr2_ros2_bringup pr2.launch.py hokuyos:=false localization:=false kinect:=false \
+    batteries:=false computer_monitor:=false sound:=false                           # without c2
+```
+
+Without c2, its part can be started by hand on c2 with
+`ros2 launch pr2_ros2_bringup c2.launch.py`.
+
+### Interfaces
+
+The topics and actions match ROS 1 wherever the robot had them.
+
+| What | Interface |
+|---|---|
+| Arms, torso, head | velocity controllers `r_arm_velocity_controller`, `l_arm_velocity_controller`, `torso_velocity_controller`, `head_velocity_controller`. Velocity references go on `/<controller>/reference` (`control_msgs/MultiDOFCommand`). They hold zero velocity until the first reference, and again 0.2 s after the last one (D40). ROS 1's trajectory controllers and `point_head_action` are not ported (D39) |
+| Base | `/base_controller/command` (`geometry_msgs/Twist`), odometry from `base_odometry`. There is no command mux (D53) |
+| Grippers | actions `/r_gripper_controller/gripper_action` and `/l_gripper_controller/gripper_action`, or `/<side>_gripper_controller/command` |
+| Joint states, TF | `/joint_states` (all 45 joints), `robot_state_publisher`. The EKF publishes `odom_combined` -> `base_footprint` (D36, D43), amcl publishes `map` -> `odom_combined` |
+| Localization | set the initial pose with RViz's "2D Pose Estimate". RViz's Map display needs Durability Policy *Transient Local* (D36) |
+| Base laser | `/base_scan` (40 Hz) |
+| Head Kinect | under `/kinect_head` (ROS 1's topics). Its point clouds reach other machines at only about 3 Hz: use the images across machines (D37) |
+| Torso IMU | `/torso_lift_imu/data` |
+| Left wrist F/T | `/l_wrist_ft/wrench` (external wrench) and `wrench_unbiased`. **Tare before each use:** `/l_wrist_ft/tare` (in memory only, D52). Calibration: open_items 8 |
+| Power, batteries | `/power_state`, `/power_board/state` |
+| Speaker | `ros2 run sound_play say.py 'Hello' voice_kal_diphone 1.0`, `ros2 run sound_play playbuiltin.py 2 1.0`. Stop a loop with `ros2 topic pub --once -w 1 /robotsound sound_play_msgs/msg/SoundRequest "{sound: -1, command: 0}"`, not with `shutup.py`, which crashes (D62) |
+| Cameras | Prosilica, forearm and stereo cameras on c1, with ROS 1's topic names (D55 to D58, D71) |
+
+The **joystick** is the DS4 on `/dev/input/js0`:
+
+- **Base:** hold L1 (deadman). The right stick drives, the left stick turns, R1 goes faster.
+- **Head:** hold L1 and L2, then pan and tilt with the right stick.
+- **Torso:** hold L1, then button 2 moves up and button 1 moves down.
+- **Grippers:** button 0 opens and button 3 closes, both grippers at once, without a deadman.
+
+### Dashboard and diagnostics
+
+Run this anywhere in domain 1:
+
+```bash
+ros2 run rqt_pr2_dashboard rqt_pr2_dashboard
+```
+
+The dashboard has the motors (Reset motors / Halt motors), the breakers, the runstops, the battery
+and the aggregated diagnostics, as in ROS 1 (D14, D38).
+
+### Things to know
+
+- **Do not calibrate with ROS 1** while the right wrist roll flag has gaps: ROS 1's search can set
+  it off by 80 to 143° (D47). ROS 2's calibration handles this.
+- **Do not run `motorconf_read --dump`** (D63). To replace a motor board, see D68.
+- Start or stop nothing (`ros2` commands included) during a fast base goal. Starting processes can
+  stall the EKF and the odometry for about 0.34 s (open_items 4).
+- The motor chain under ros2_control, its own launch file and test tools are documented in
+  [`pr2_ethercat_drivers/pr2_ros2_control`](https://github.com/pr2-config-iai/pr2_ethercat_drivers/tree/ros-jazzy-main/pr2_ros2_control).
 
 ## Status
 
-What is still to test on the robot and what is still to port: [`docs/open_items.md`](docs/open_items.md).
+Everything that ROS 1 started on the robot runs under ROS 2, except the items in "To port" of
+[`docs/open_items.md`](docs/open_items.md): `laser_tilt_controller`, `runtime_logger`,
+`fingertip_pressure` and the Orbbec/Astra. That file also lists the tests that are still open on
+the robot.
 
 | Part | State |
 |---|---|
-| Messages (`pr2_msgs`, `pr2_controllers_msgs`) | ported |
-| EtherCAT (`eml`, `ethercat_hardware`) | ported; reads the robot exactly like ROS 1 |
-| ros2_control (`pr2_ros2_control`) | `/joint_states` match ROS 1 for all 45 joints; velocity as ROS 1 by default, over N samples optional (D22, D27); velocity control of both arms (30 % effort), torso and head (60 %) with WG's trajectory gains (D27 to D31); the base controller and odometry ported from ROS 1, joystick teleop (D32); the gripper controllers and action servers ported from ROS 1, joystick open and close (D33); joystick head and torso, not yet tested on the robot (D61); one launch starts all controllers, action servers and the joystick (D34) |
-| Calibration | ported (D47): ROS 1's calibration controllers on ros2_control and `calibrate_pr2.py`, run by `pr2.launch.py` before the controllers start (`calibrate:=false` to skip); uses the offsets on the boards when they are there; not yet run on the robot (the tests to run are listed in D47); the wrist roll's "off by 90°" cause is in D47 (measure the flag, then fix) |
-| Commanding motors, controllers | gated effort commanding (D20); right wrist under velocity control verified with provisional gains (D23); controllers restarted before halted motors are released, as ROS 1 (D26, verified with all controllers in D34); the velocity controllers start at zero velocity and hold zero velocity 0.2 s after the last reference (D40); ROS 1's trajectory controllers and `point_head_action` not needed (D39) |
-| Dashboard (`rqt_pr2_dashboard`, aggregators) | ported; motors and diagnostics live, breakers and runstops from the power board, battery from `power_monitor` (D38); ROS 1's `ethercat_relay` to the old `pr2_etherCAT/motors_halted` not needed (D46) |
-| Hokuyos | base laser running on c2, started from `pr2.launch.py`, diagnostics in Lasers (D35); tilt laser driver optional (`tilt_laser:=true`), `laser_tilt_controller` not ported |
-| Power board | ported (`power_board.launch.py`); state, diagnostics and the dashboard breaker buttons verified; releasing the e-stop switches the breakers on and resets the motors (`pr2_run_stop_auto_restart`), verified: all motor boards OK, motors halted |
-| Localization | map server and amcl (nav2) on c2, ROS 1's map and parameters; robot_localization EKF on c1 in place of robot_pose_ekf, odometry and the IMU's yaw changes, the IMU ignored at standstill (`imu_standstill_gate`); verified at standstill, turning still to test (D36, D43) |
-| Head Kinect (`freenect_stack`, on c2) | ported, with rgbd_launch's processing and ROS 1's settings and watchdog, started from `pr2.launch.py`; registered point cloud at 10 Hz with the `depth_image_proc` fix of our `image_pipeline` fork (D37); no calibration (as ROS 1) |
-| Batteries (`ocean_battery_driver` on c2, `power_monitor` on c1) | ported, started from `pr2.launch.py`; all 4 IBPS and their diagnostics in Power System, `power_state` from the advanced estimator (D38); port 3 reports no batteries (as it would in ROS 1) |
-| Torso IMU (`microstrain_3dmgx2_imu`, `imu_monitor`, on c1) | ported from upstream's ROS 2 branch, made to behave as ROS 1 (names, single thread), started from `pr2.launch.py`; tested on the robot (rate, stamps, self test, calibrate), its yaw changes in the EKF (D42, D43) |
-| Computer monitors (`pr2_computer_monitor`, on c1 and c2) | ported, started from `pr2.launch.py`: NTP (ntpsec's `ntpdate`), CPU temperature and usage (`mpstat`, missing under ROS 1; load thresholds for 32 cores, D45), drive temperature (hwmon instead of hddtemp) and disk usage; Computers group in the diagnostics (D44). c2's clock follows internet servers instead of c1 (WARN, about 4 ms) |
-| Speaker (`sound_play` from our `audio_common` fork, on c2) | ported, started from `pr2.launch.py`: upstream's ROS 2 branch with ROS 1's main loop (stopping sounds and the diagnostics were broken); Devices / Sound in the diagnostics (D62). Heard on the robot at volume 1.0, with c2's mixer at full volume. New: elevator music in a loop until the robot is ready (D67), then a ding and a sound when it is ready, and a random scream on Ctrl-C (`sound_cues`, D64); all from `~/pr2_sounds/`, a folder per cue (`waiting/`, `ding/`, `ready/`, `shutdown/`), one file drawn at random from each, `silent:=true` for none (D70) |
-| Wrist F/T sensor (left gripper) | ported (D48): ROS 1's `/etc/ros/noetic/ft.launch` converted to `pr2_ros2_control/config/ft.yaml` for the hardware node (`/ft/l_gripper_motor`); the cleaner is the C++ controller `l_wrist_ft` in the realtime loop (D50, in place of ROS 1's Python `wrist_ft_sensor_cleaner`): `/l_wrist_ft/wrench` (external wrench, ROS 1's `_zeroed`) and `wrench_unbiased` (`_clean`), services `tare`, `calibration_start` and `calibration_stop`, gravity from the joint positions; its parameters in `config/l_wrist_ft_params.yaml` of the checkout. Read at standstill on the robot, also through the controller (D50); tare and calibration not yet run on the robot |
-| Prosilica (c1) | ported, off by default (`prosilica:=true`); `prosilica.launch.py` and `pr2.launch.py` stream 2448x2050 at 2 Hz from the camera (D55) |
-| Forearm and stereo cameras (c2), their triggers, the projector and the synchronizer (c1) | ported, off by default (`forearm_cameras:=true`, `stereo_cameras:=true`); the forearm triggers run on the robot, but no WGE100 camera was found on c2's `eth1` (D56, D57); the rest is tested offline only (D58) |
-| Kinect 2 | dropped (D66): the robot has none; the port (D59) is removed from the workspace |
-| motorconf | dropped (D63): the reading part (`motorconf_read`, D60) fails on the robot, do not run `--dump`; writing is not ported. A board was replaced with ROS 1's `motorconf`, and an EEPROM backup exists (D68) |
+| EtherCAT, ros2_control, commanding | ported. `/joint_states` match ROS 1. Arms (30 % effort), torso and head (60 %) under velocity control, base and grippers as in ROS 1 (D20 to D34, D40). More loop overruns than in D34, cause unknown (open_items 9) |
+| Calibration | ported, run on the robot after a power cycle (D47, D68, D69) |
+| Dashboard, diagnostics, power board, e-stop auto restart | ported, verified (D14, D17, D18, D46) |
+| Base Hokuyo, localization, EKF, torso IMU | verified while driving (D35, D36, D41 to D43). Tilt Hokuyo driver not yet run |
+| Head Kinect | ported, registered point cloud at 10 Hz (D37) |
+| Batteries, computer monitors | ported (D38, D44). Some checks still open (open_items 5, 6) |
+| Speaker, sound cues | verified (D62, D64, D67, D70) |
+| Left wrist F/T sensor | verified, with a force correction (D48 to D52, D65) |
+| Joystick | base, grippers, head and torso, verified (D32, D33, D61) |
+| Prosilica | verified, 2448x2050 at 2 Hz (D55) |
+| Forearm cameras | on c1's `eth0`. forearm_r streams at 25 Hz, forearm_l gives no image yet (D71) |
+| Stereo cameras, projector | ported, tested offline only (D58, D71) |
+| Kinect 2, motorconf | dropped (D63, D66) |
 | Orbbec/Astra | not started |
 
 ## Known issues on the ROS 1 side
